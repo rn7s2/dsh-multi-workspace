@@ -11,6 +11,7 @@ export const NS = 'multi-workspace'
 /** Chinese copy. */
 export const zh: Record<string, string> = {
   'picker.message': '选择文件夹（可多选：选 2 个及以上会创建组合工作区）',
+  'picker.busy': '这台主机上已经打开了一个文件夹面板，请先完成或取消它。',
   'dialog.title': '选择文件夹',
   'dialog.subtitle': '选 1 个文件夹会直接打开；选 2 个及以上会创建一个组合工作区。',
   'dialog.home': '主目录',
@@ -23,7 +24,7 @@ export const zh: Record<string, string> = {
   'dialog.truncated': '文件夹过多，只显示前一部分。',
   'dialog.selected': '已选 {count} 个',
   'dialog.remove': '移除 {name}',
-  'dialog.max': '最多选择 64 个文件夹。',
+  'dialog.max': '最多选择 {count} 个文件夹。',
   'dialog.cancel': '取消',
   'dialog.open': '打开此文件夹',
   'dialog.create': '创建组合工作区',
@@ -53,6 +54,7 @@ export const zh: Record<string, string> = {
 /** English copy. */
 export const en: Record<string, string> = {
   'picker.message': 'Choose folders (select 2 or more to create a combined workspace)',
+  'picker.busy': 'A folder panel is already open on this host; finish or cancel it first.',
   'dialog.title': 'Choose folders',
   'dialog.subtitle':
     'One folder opens directly; two or more folders become one combined workspace.',
@@ -66,7 +68,7 @@ export const en: Record<string, string> = {
   'dialog.truncated': 'Too many folders; only the beginning is shown.',
   'dialog.selected': '{count} selected',
   'dialog.remove': 'Remove {name}',
-  'dialog.max': 'At most 64 folders can be selected.',
+  'dialog.max': 'At most {count} folders can be selected.',
   'dialog.cancel': 'Cancel',
   'dialog.open': 'Open this folder',
   'dialog.create': 'Create combined workspace',

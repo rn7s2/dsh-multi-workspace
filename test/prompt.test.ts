@@ -217,3 +217,28 @@ describe('guidance inside a member', () => {
     expect(atRoot).toContain("This Session's directory is a combined workspace")
   })
 })
+
+describe('guidance below the root but outside any member', () => {
+  it('does not call an unrecorded folder a member', () => {
+    const base = tempDir('mw-prompt-stray-')
+    const root = join(base, 'multi-workspaces')
+    const workspace = join(root, '0190f0f0-0000-7000-8000-000000000001')
+    mkdirSync(join(workspace, 'alpha'), { recursive: true })
+    mkdirSync(join(workspace, 'stray', 'deep'), { recursive: true })
+    writeFileSync(
+      join(workspace, MANIFEST_FILE),
+      JSON.stringify({ kind: 'dsh-multi-workspace', links: [{ name: 'alpha', target: '/code/alpha' }] }),
+    )
+    const contexts: { text: (context: PromptAssembleContextLike) => string }[] = []
+    registerCombinedWorkspaceGuidance(
+      { inject: (_deps, callback) => callback({ systemPrompt: { context: definition => (contexts.push(definition), () => {}) } }) },
+      { rootDir: root, resolveCwd: session => session?.header?.cwd },
+    )
+    const cwd = join(workspace, 'stray', 'deep')
+    const text = contexts[0]?.text({ agent: { session: { header: { cwd } } } }) ?? ''
+    expect(text).not.toContain('inside member')
+    expect(text).toContain('working below a combined workspace')
+    expect(text).toContain(`Current directory: ${resolve(cwd)}`)
+    expect(text).toContain('- alpha -> /code/alpha')
+  })
+})
