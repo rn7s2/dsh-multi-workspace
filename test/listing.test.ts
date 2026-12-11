@@ -125,6 +125,53 @@ describe('buildDirectoryListing', () => {
   })
 })
 
+describe('buildDirectoryListing on a Windows host', () => {
+  it('reports the drives, hides Windows system folders, and sorts case-insensitively', async () => {
+    const level = await makeDir('win')
+    for (const name of ['zeta', 'Alpha', 'beta', 'AppData', '$Recycle.Bin', 'System Volume Information']) {
+      await makeDir('win', name)
+    }
+    const drives = [
+      { name: 'C:', path: 'C:\\', hidden: false },
+      { name: 'D:', path: 'D:\\', hidden: false },
+    ]
+    const listing = await buildDirectoryListing(level, {
+      platform: 'win32',
+      drives: async () => drives,
+    })
+    expect(listing.roots).toEqual(drives)
+    expect(listing.entries.map(entry => [entry.name, entry.hidden])).toEqual([
+      ['$Recycle.Bin', true],
+      ['Alpha', false],
+      ['AppData', true],
+      ['beta', false],
+      ['System Volume Information', true],
+      ['zeta', false],
+    ])
+  })
+
+  it('omits the drive list when enumeration fails or on POSIX hosts', async () => {
+    const level = await makeDir('quiet')
+    const failing = await buildDirectoryListing(level, {
+      platform: 'win32',
+      drives: async () => {
+        throw new Error('no drives')
+      },
+    })
+    expect(failing.roots).toBeUndefined()
+    const posix = await buildDirectoryListing(level, { platform: 'linux' })
+    expect(posix.roots).toBeUndefined()
+  })
+
+  it.runIf(process.platform === 'win32')('enumerates the real drives, including the system drive', async () => {
+    const { listWindowsDrives } = await import('../src/host/listing.js')
+    const drives = await listWindowsDrives()
+    const systemDrive = (process.env['SystemDrive'] ?? 'C:').toUpperCase()
+    expect(drives.map(drive => drive.name)).toContain(systemDrive)
+    expect(drives.every(drive => /^[A-Z]:\\$/.test(drive.path))).toBe(true)
+  })
+})
+
 describe('crumbsOf', () => {
   it('returns root-first ancestors ending at the target', async () => {
     const target = await makeDir('a', 'b', 'c')

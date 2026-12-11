@@ -264,7 +264,37 @@ export const panelStyles = {
   capNote: {
     color: 'var(--dsw-alias-state-warn-primary, #a15c00)',
   },
+  drives: {
+    border: '1px solid var(--dsw-alias-border-l1, #ddd)',
+    background: 'transparent',
+    color: 'inherit',
+    font: 'inherit',
+    padding: '1px 4px',
+    marginLeft: 4,
+    borderRadius: 4,
+    cursor: 'pointer',
+  },
 } satisfies Record<string, React.CSSProperties>
+
+/**
+ * Whether a Host path is spelled the Windows way (`C:\...` or `\\server\...`).
+ * @param path - absolute Host path.
+ */
+function isWindowsPath(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\')
+}
+
+/**
+ * Label of the filesystem-root crumb: the drive (`C:`) or share on Windows,
+ * the localized "Root" on POSIX.
+ * @param path - root crumb path.
+ * @param t - bound locale function.
+ */
+function rootLabel(path: string, t: Translate): string {
+  if (/^[A-Za-z]:[\\/]?$/.test(path)) return path.slice(0, 2).toUpperCase()
+  if (path.startsWith('\\\\')) return path.replace(/[\\/]+$/, '')
+  return t('dialog.root')
+}
 
 /**
  * Render the dialog over the application shell.
@@ -373,6 +403,14 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
     listing === null
       ? []
       : listing.crumbs.filter(crumb => crumb.path !== listing.home)
+  const rootPath = listing?.crumbs[0]?.path
+  const windowsHost = listing !== null && isWindowsPath(listing.path)
+  const separator = windowsHost ? '\\' : '/'
+  const roots = listing?.roots ?? []
+  const currentRoot =
+    rootPath === undefined
+      ? undefined
+      : roots.find(root => root.path.toLowerCase() === rootPath.toLowerCase())?.path
 
   return createPortal(
     <div
@@ -406,9 +444,32 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
           >
             {t('dialog.home')}
           </button>
+          {roots.length > 1 ? (
+            <select
+              style={panelStyles.drives}
+              aria-label={t('dialog.drive')}
+              disabled={disabled}
+              value={currentRoot ?? ''}
+              onChange={event => {
+                const next = event.currentTarget.value
+                if (next !== '') void load(next)
+              }}
+            >
+              {currentRoot === undefined ? (
+                <option value="" disabled>
+                  {rootPath ?? ''}
+                </option>
+              ) : null}
+              {roots.map(root => (
+                <option key={root.path} value={root.path}>
+                  {root.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {crumbButtons.map(crumb => (
             <React.Fragment key={crumb.path}>
-              <span style={panelStyles.separator}>/</span>
+              <span style={panelStyles.separator}>{separator}</span>
               <button
                 type="button"
                 style={panelStyles.crumb}
@@ -416,7 +477,7 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
                 title={crumb.path}
                 onClick={() => void load(crumb.path)}
               >
-                {crumb.path === listing?.crumbs[0]?.path ? t('dialog.root') : crumb.name}
+                {crumb.path === rootPath ? rootLabel(crumb.path, t) : crumb.name}
               </button>
             </React.Fragment>
           ))}

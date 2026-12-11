@@ -12,8 +12,9 @@
  * @module dsh-multi-workspace/host/prompt
  */
 import { readFileSync, realpathSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { MANIFEST_FILE } from '../shared/rpc.js'
+import { isSameOrInside, samePath } from './platform.js'
 
 /** Unique name of the context contribution. */
 export const GUIDANCE_CONTEXT_NAME = 'multi-workspace:tooling'
@@ -103,7 +104,8 @@ function matchesRoot(normalized: string, roots: readonly string[]): boolean {
  * @returns the matching root, or undefined.
  */
 function matchingRoot(normalized: string, roots: readonly string[]): string | undefined {
-  return roots.find(root => normalized === root || normalized.startsWith(`${root}${sep}`))
+  // Paths are case-insensitive on Windows, and a root may arrive unresolved.
+  return roots.map(root => resolve(root)).find(root => isSameOrInside(normalized, root))
 }
 
 /** Where a Session directory sits inside the combined-workspace root. */
@@ -191,15 +193,21 @@ export function buildCombinedWorkspaceGuidance(
   workspacePath: string,
   members: readonly WorkspaceMember[] = [],
   position: { cwd?: string; member?: string } = {},
+  platform: NodeJS.Platform = process.platform,
 ): string {
+  // Windows members are directory junctions (symlinks only for network folders).
+  const linkNoun = platform === 'win32' ? 'junctions (directory links)' : 'symlinks'
   const memberLines =
     members.length === 0
       ? ''
       : `\nMembers:\n${members.map(member => `- ${member.name} -> ${member.target}`).join('\n')}\n`
   // Only a recorded member is named: any other folder below the root (a stray
   // directory, the worktree pool) is not one of the linked projects.
-  const member = members.find(candidate => candidate.name === position.member)
-  const elsewhere = position.cwd !== undefined && position.cwd !== workspacePath
+  const member =
+    position.member === undefined
+      ? undefined
+      : members.find(candidate => samePath(candidate.name, position.member as string, platform))
+  const elsewhere = position.cwd !== undefined && !samePath(position.cwd, workspacePath, platform)
   const header =
     member !== undefined
       ? `This Session is working inside member \`${member.name}\` (${member.target}) of a combined workspace created by dsh-multi-workspace:
@@ -213,11 +221,11 @@ Current directory: ${position.cwd}`
         : `This Session's directory is a combined workspace created by dsh-multi-workspace:
 ${workspacePath}`
   return `${header}
-The combined root is a directory of symlinks to independent project folders, not a Git repository.
+The combined root is a directory of ${linkNoun} to independent project folders, not a Git repository.
 ${memberLines}
 - Worktrees: do not call create_worktree at this root (it fails with "not a git repository"). Create it inside the member's pool: either \`working_directory({ "cd": "<member>" })\` first and then \`create_worktree\` (the runtime makes the pool and its \`.gitignore\`), or \`git -C <member> worktree add <member>/.agents/worktrees/<name> -b <branch>\`. Never create sibling worktree directories.
-- grep/glob: a search started here skips the symlinked members; search a member path explicitly (\`<member>/...\`) or use bash \`rg --follow\`.
-- read/edit/write/bash: follow the symlinks and operate on the real member folders.
+- grep/glob: a search started here skips the linked members; search a member path explicitly (\`<member>/...\`) or use the shell tool with \`rg --follow\`.
+- read/edit/write/shell: follow the links and operate on the real member folders.
 - Sandbox: under workspace-write, member folders are outside the Session workspace root (\`working_directory\` does not widen it), so writes there are denied. If a needed write is denied, say once that switching the Session to danger-full-access allows it; continue with permitted work — do not block the task and do not retry in a loop. Per-call escalation is only for a specific operation the user asks for.
 - Git: use \`git -C <member> ...\`.
 `

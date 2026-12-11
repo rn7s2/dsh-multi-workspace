@@ -14,8 +14,9 @@
  */
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { SelectionError } from './core.js'
+import { isSameOrInside } from './platform.js'
 import {
   addFolders,
   dissolveWorkspaceDirectory,
@@ -215,11 +216,9 @@ interface AgentsLike {
   list(): readonly LiveAgentLike[]
 }
 
-/** Whether `cwd` is `dir` itself or sits below it. */
+/** Whether `cwd` is `dir` itself or sits below it (case-insensitively on Windows). */
 function contains(dir: string, cwd: string): boolean {
-  if (cwd === dir) return true
-  const prefix = dir.endsWith(sep) ? dir : `${dir}${sep}`
-  return cwd.startsWith(prefix)
+  return isSameOrInside(cwd, dir)
 }
 
 /**
@@ -428,10 +427,7 @@ async function dropDirectory(rootDir: string, path: string): Promise<void> {
     } catch {
       // A missing root cannot contain the directory anyway.
     }
-    const inside = [...roots].some(root => {
-      const prefix = root.endsWith(sep) ? root : `${root}${sep}`
-      return path === root || path.startsWith(prefix)
-    })
+    const inside = [...roots].some(root => isSameOrInside(path, root))
     if (!inside) return
     if ((await readCombinedWorkspaceWithin(path, rootDir)) === null) return
     await dissolveWorkspaceDirectory(path)

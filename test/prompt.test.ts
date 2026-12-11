@@ -42,7 +42,7 @@ describe('isCombinedWorkspacePath', () => {
     const realRoot = join(base, 'real-workspaces')
     mkdirSync(join(realRoot, 'ws'), { recursive: true })
     const linkedRoot = join(base, 'linked-workspaces')
-    symlinkSync(realRoot, linkedRoot, 'dir')
+    symlinkSync(realRoot, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir')
 
     expect(isCombinedWorkspacePath(join(realRoot, 'ws'), linkedRoot)).toBe(true)
     expect(isCombinedWorkspacePath(join(linkedRoot, 'ws'), realRoot)).toBe(true)

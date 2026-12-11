@@ -240,4 +240,6 @@ export const listingResultSchema = z.object({
   crumbs: z.array(zDirectoryEntry),
   entries: z.array(zDirectoryEntry),
   truncated: z.boolean(),
+  /** Drives of a Windows Host; without this on the wire the browser cannot leave the first drive. */
+  roots: z.array(zDirectoryEntry).optional(),
 })

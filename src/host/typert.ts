@@ -20,13 +20,13 @@ import {
 const $remote = createTypertRemoteInfo(buildRemoteSpec(), z)
 
 const serviceDescription =
-  'Creates one combined workspace: a real directory under the dsh home whose entries are symlinks to the selected folders. The picker is a native macOS panel when the host has a local display, and an in-app browser elsewhere.'
+  'Creates one combined workspace: a real directory under the dsh home whose entries are links (symlinks, or junctions on Windows) to the selected folders. The picker is a native macOS or Windows panel when the host has a local display, and an in-app browser elsewhere.'
 const createDescription =
   'Materialize a real directory under ~/.dsh/multi-workspaces, symlink each selected folder into it, and register the durable Workspace with the derived title.'
 const createJsDoc = `/**\n * Materialize a real directory under ~/.dsh/multi-workspaces, symlink each\n * selected folder into it, and register the durable Workspace with the derived\n * "A, B and C" title.\n * @param request - the folder paths and an optional title override.\n * @returns the created workspace directory, its links, and its durable registration.\n */`
 const pickDescription =
-  'Open the native macOS folder panel with multiple selection enabled and return the picked absolute folder paths, or null when cancelled. Hosts without a local macOS display refuse so the Client can open the in-app browser.'
-const pickJsDoc = `/**\n * Open the native macOS folder panel with multiple selection enabled.\n * @param message - prompt shown inside the panel.\n * @returns the picked absolute folder paths, or null when cancelled.\n */`
+  'Open the native macOS or Windows folder panel with multiple selection enabled and return the picked absolute folder paths, or null when cancelled. Hosts without a local desktop refuse so the Client can open the in-app browser.'
+const pickJsDoc = `/**\n * Open the native macOS or Windows folder panel with multiple selection enabled.\n * @param message - prompt shown inside the panel.\n * @returns the picked absolute folder paths, or null when cancelled.\n */`
 const listDescription =
   'List one directory level for the in-app browser: absolute child directories only, name-sorted, with hidden flags and ancestry.'
 const listJsDoc = `/**\n * List one directory level for the in-app browser.\n * @param path - absolute directory; null lists the host home directory.\n * @returns the bounded level and its ancestry.\n */`

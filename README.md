@@ -2,10 +2,11 @@
 
 **One workspace. Many folders.**
 
-Pick several project folders in one picker — the native macOS panel on a local desktop, or the
-plugin's in-app browser on the Web — and DeepSeek Harness treats them as one workspace: every
-folder becomes a symlink inside a real directory under `~/.dsh/multi-workspaces/`, so one session
-can read, edit, and run commands across all of them.
+Pick several project folders in one picker — the native macOS or Windows folder dialog on a local
+desktop, or the plugin's in-app browser on the Web — and DeepSeek Harness treats them as one
+workspace: every folder becomes a link (a symlink; a directory junction on Windows) inside a real
+directory under `~/.dsh/multi-workspaces/`, so one session can read, edit, and run commands across
+all of them.
 
 ![One DSH workspace made of three folders: the terminal lists the member symlinks and the workspace manifest](docs/screenshot.png)
 
@@ -13,8 +14,13 @@ can read, edit, and run commands across all of them.
 
 - **Multi-select everywhere.** Both "Add workspace" entry points — the sidebar folder-plus action
   and the prompt-above **Choose workspace → Add workspace…** menu — let you select several folders
-  at once: a normal macOS folder panel on a local desktop, or the plugin's in-app browser in the Web
-  profile.
+  at once: a normal macOS or Windows folder dialog on a local desktop, or the plugin's in-app
+  browser in the Web profile.
+- **Windows x64 ready.** Members are directory junctions, which need neither administrator rights
+  nor Developer Mode (a network-share member falls back to a directory symlink, which does). The
+  in-app browser offers a drive switcher, hides Windows system folders, and compares paths
+  case-insensitively. Over SSH, or on a Windows host without an interactive desktop (a service),
+  the in-app browser is used instead of the native dialog.
 - **Web profile ready.** The in-app browser lists the Host's directories over its own Remote, so a
   remote Linux host with no display can still pick folders from your browser. Nothing opens on the
   host's screen.
@@ -58,7 +64,7 @@ panel; in the Web profile it is the plugin's in-app browser, so remote Linux hos
 
 ## Tool caveats in combined workspaces
 
-The root is a directory of symlinks, not a Git repository. The plugin injects a short per-session
+The root is a directory of links (symlinks, or junctions on Windows), not a Git repository. The plugin injects a short per-session
 note for combined workspaces; the essentials:
 
 - **Worktrees** — don't call `create_worktree` at the root. Use
