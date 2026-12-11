@@ -16,7 +16,8 @@
 import type * as React from 'react'
 import { NS, en, zh } from './locale.js'
 import { TYPERT_REMOTE } from './remote.js'
-import { RemoteCallError } from './errors.js'
+import { localizePickFailure, RemoteCallError } from './errors.js'
+import { disposeInjection, type InjectionHandle } from './inject.js'
 import { MultiWorkspaceFlow } from './flow.js'
 import type { FlowInjected } from './flow.js'
 import type { DirectoryListing } from '../shared/listing.js'
@@ -111,22 +112,6 @@ interface ClientContext {
   effect(callback: () => (() => void) | void, label?: string): () => void
 }
 
-/** What `ctx.inject` hands back: a Cordis fiber (or, on older runtimes, a disposer). */
-type InjectionHandle = { dispose?: () => unknown } | (() => unknown) | undefined
-
-/**
- * Dispose one `ctx.inject` registration whatever shape the runtime returned.
- * @param handle - the fiber or disposer.
- */
-function disposeInjection(handle: InjectionHandle): void {
-  try {
-    if (typeof handle === 'function') handle()
-    else if (handle !== undefined && typeof handle.dispose === 'function') void handle.dispose()
-  } catch {
-    // Already disposed with the plugin's own fiber.
-  }
-}
-
 /**
  * Unwrap one Remote result, preserving its business code.
  * @param call - Remote call to await.
@@ -174,8 +159,13 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
     return service
   }
 
-  const pick = (prompt: string): Promise<string[] | null> =>
-    unwrap(() => namespace().pick(prompt))
+  const pick = async (prompt: string): Promise<string[] | null> => {
+    try {
+      return await unwrap(() => namespace().pick(prompt))
+    } catch (error) {
+      throw localizePickFailure(error, translate)
+    }
+  }
 
   const list = (path: string | null): Promise<DirectoryListing> =>
     unwrap(() => namespace().list(path))

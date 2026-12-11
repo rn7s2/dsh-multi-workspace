@@ -504,7 +504,7 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
               </span>
             ))}
             {selected.length >= cap ? (
-              <span style={panelStyles.capNote}>{t('dialog.max')}</span>
+              <span style={panelStyles.capNote}>{t('dialog.max', { count: cap })}</span>
             ) : null}
           </div>
         ) : null}

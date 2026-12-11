@@ -208,3 +208,15 @@ describe('MultiFolderDialog review fixes', () => {
     expect(screen.getByText('dialog.max')).toBeTruthy()
   })
 })
+
+describe('MultiFolderDialog cap note', () => {
+  it('names the actual cap rather than the hard limit', async () => {
+    renderDialog({
+      t: (key, params) => (key === 'dialog.max' ? `max ${String(params?.count)}` : key),
+      overrides: { maxSelection: 1, confirm: 'add' },
+    })
+    await screen.findByRole('checkbox', { name: 'alpha' })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alpha' }))
+    expect(screen.getByText('max 1')).toBeTruthy()
+  })
+})

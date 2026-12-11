@@ -196,14 +196,21 @@ export function buildCombinedWorkspaceGuidance(
     members.length === 0
       ? ''
       : `\nMembers:\n${members.map(member => `- ${member.name} -> ${member.target}`).join('\n')}\n`
-  const insideMember = position.member !== undefined
-  const target = members.find(member => member.name === position.member)?.target
-  const header = insideMember
-    ? `This Session is working inside member \`${position.member}\`${target === undefined ? '' : ` (${target})`} of a combined workspace created by dsh-multi-workspace:
+  // Only a recorded member is named: any other folder below the root (a stray
+  // directory, the worktree pool) is not one of the linked projects.
+  const member = members.find(candidate => candidate.name === position.member)
+  const elsewhere = position.cwd !== undefined && position.cwd !== workspacePath
+  const header =
+    member !== undefined
+      ? `This Session is working inside member \`${member.name}\` (${member.target}) of a combined workspace created by dsh-multi-workspace:
 ${workspacePath}
 Current directory: ${position.cwd ?? workspacePath}
 Inside a member, Git, worktrees, grep and glob behave as in any project; the notes below apply at the combined root.`
-    : `This Session's directory is a combined workspace created by dsh-multi-workspace:
+      : elsewhere
+        ? `This Session is working below a combined workspace created by dsh-multi-workspace:
+${workspacePath}
+Current directory: ${position.cwd}`
+        : `This Session's directory is a combined workspace created by dsh-multi-workspace:
 ${workspacePath}`
   return `${header}
 The combined root is a directory of symlinks to independent project folders, not a Git repository.

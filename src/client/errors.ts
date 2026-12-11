@@ -8,6 +8,9 @@
 /** Stable Remote failure code returned when the native panel is unusable. */
 export const PICK_UNAVAILABLE_CODE = 'multi-workspace/pick-unavailable'
 
+/** Stable Remote failure code returned while another native panel is open on the host. */
+export const PICK_BUSY_CODE = 'multi-workspace/pick-busy'
+
 /** A Remote call that answered with a business failure. */
 export class RemoteCallError extends Error {
   /** Stable Host code, e.g. `multi-workspace/pick-unavailable`. */
@@ -27,6 +30,20 @@ export class RemoteCallError extends Error {
  */
 export function isPickUnavailable(error: unknown): boolean {
   return error instanceof RemoteCallError && error.code === PICK_UNAVAILABLE_CODE
+}
+
+/**
+ * Replace the Host's English text of a known pick failure with the localized one.
+ * The code is kept, so callers can still branch on it.
+ * @param error - rejection from the pick Remote call.
+ * @param t - namespace translator.
+ * @returns the error to rethrow.
+ */
+export function localizePickFailure(error: unknown, t: (key: string) => string): unknown {
+  if (error instanceof RemoteCallError && error.code === PICK_BUSY_CODE) {
+    return new RemoteCallError(error.code, t('picker.busy'))
+  }
+  return error
 }
 
 /**
