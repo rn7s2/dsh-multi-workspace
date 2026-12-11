@@ -40,6 +40,9 @@ export class ListingError extends Error {
   }
 }
 
+/** Child entries classified at once while building a listing. */
+const LISTING_CONCURRENCY = 32
+
 /** Inputs of {@link buildDirectoryListing}. */
 export interface ListingOptions {
   /** Home directory used when no target is supplied; defaults to `os.homedir()`. */
@@ -126,12 +129,20 @@ export async function buildDirectoryListing(
     throw new ListingError('listing-failed', `Could not list folder "${target}".`, { cause: error })
   }
 
+  // Classify in bounded parallel batches: one sequential stat/realpath per
+  // entry made very large levels (`/nix/store`, `node_modules`) crawl.
   const entries: DirectoryEntry[] = []
-  for (const dirent of dirents) {
-    if (!(await isDirectoryEntry(target, dirent))) continue
-    const path = join(target, dirent.name)
-    const real = await realpath(path).catch(() => path)
-    entries.push({ name: dirent.name, path, hidden: dirent.name.startsWith('.'), real })
+  for (let start = 0; start < dirents.length; start += LISTING_CONCURRENCY) {
+    const batch = dirents.slice(start, start + LISTING_CONCURRENCY)
+    const rows = await Promise.all(
+      batch.map(async (dirent): Promise<DirectoryEntry | null> => {
+        if (!(await isDirectoryEntry(target, dirent))) return null
+        const path = join(target, dirent.name)
+        const real = await realpath(path).catch(() => path)
+        return { name: dirent.name, path, hidden: dirent.name.startsWith('.'), real }
+      }),
+    )
+    for (const row of rows) if (row !== null) entries.push(row)
   }
   entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
   const truncated = entries.length > limit

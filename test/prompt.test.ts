@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   GUIDANCE_CONTEXT_NAME,
@@ -167,7 +167,7 @@ describe('registerCombinedWorkspaceGuidance', () => {
       resolveCwd: session => session?.header?.cwd,
     })
     expect(provider.text({ agent: { session: { header: { cwd: '/root/ws' } } } })).toContain(
-      '/root/ws',
+      resolve('/root/ws'),
     )
     expect(provider.text({ agent: { session: { header: { cwd: '/somewhere/else' } } } })).toBe('')
     expect(provider.text({})).toBe('')
@@ -180,7 +180,7 @@ describe('registerCombinedWorkspaceGuidance', () => {
         session?.header?.cwd === '/root/ws' ? '/root/ws/alpha' : session?.header?.cwd,
     })
     expect(provider.text({ agent: { session: { header: { cwd: '/root/ws' } } } })).toContain(
-      '/root/ws/alpha',
+      resolve('/root/ws/alpha'),
     )
   })
 
@@ -191,5 +191,29 @@ describe('registerCombinedWorkspaceGuidance', () => {
       withOrderLookup: false,
     })
     expect(provider.order).toBe(115)
+  })
+})
+
+describe('guidance inside a member', () => {
+  it('locates the workspace and member from a cwd below the combined root', () => {
+    const base = tempDir('mw-prompt-member-')
+    const root = join(base, 'multi-workspaces')
+    const workspace = join(root, '0190f0f0-0000-7000-8000-000000000000')
+    mkdirSync(join(workspace, 'alpha', 'src'), { recursive: true })
+    writeFileSync(
+      join(workspace, MANIFEST_FILE),
+      JSON.stringify({ kind: 'dsh-multi-workspace', links: [{ name: 'alpha', target: '/code/alpha' }] }),
+    )
+    const contexts: { text: (context: PromptAssembleContextLike) => string }[] = []
+    registerCombinedWorkspaceGuidance(
+      { inject: (_deps, callback) => callback({ systemPrompt: { context: definition => (contexts.push(definition), () => {}) } }) },
+      { rootDir: root, resolveCwd: session => session?.header?.cwd },
+    )
+    const text = contexts[0]?.text({ agent: { session: { header: { cwd: join(workspace, 'alpha', 'src') } } } }) ?? ''
+    expect(text).toContain('working inside member `alpha` (/code/alpha)')
+    expect(text).toContain(resolve(workspace))
+    expect(text).toContain('- alpha -> /code/alpha')
+    const atRoot = contexts[0]?.text({ agent: { session: { header: { cwd: workspace } } } }) ?? ''
+    expect(atRoot).toContain("This Session's directory is a combined workspace")
   })
 })

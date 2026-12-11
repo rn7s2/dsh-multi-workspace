@@ -47,6 +47,8 @@ export interface MultiFolderDialogOverrides {
   error?: string | null
   /** Canonical paths already inside the workspace; their rows are shown disabled. */
   exclude?: readonly string[]
+  /** Most folders this selection may hold (the room left in the workspace); defaults to the hard cap. */
+  maxSelection?: number
 }
 
 /** Inline styles; theme tokens keep light and dark modes coherent. */
@@ -281,6 +283,7 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
   const [listing, setListing] = React.useState<DirectoryListing | null>(null)
   const [loading, setLoading] = React.useState(true)
   const [error, setError] = React.useState<string | null>(null)
+  const [submitError, setSubmitError] = React.useState<string | null>(null)
   const [showHidden, setShowHidden] = React.useState(false)
   const [selected, setSelected] = React.useState<DirectoryEntry[]>([])
   const [submitting, setSubmitting] = React.useState(false)
@@ -288,6 +291,7 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
   const panel = React.useRef<HTMLDivElement | null>(null)
   const titleId = React.useId()
   const disabled = submitting || busy
+  const cap = Math.max(0, Math.min(overrides?.maxSelection ?? HARD_MAX_PATHS, HARD_MAX_PATHS))
 
   const load = React.useCallback(
     async (path?: string): Promise<void> => {
@@ -335,7 +339,7 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
 
   const toggle = (entry: DirectoryEntry): void => {
     if (disabled || isExcluded(entry)) return
-    setSelected(current => toggleSelection(current, entry))
+    setSelected(current => toggleSelection(current, entry, cap))
   }
 
   const confirm = async (): Promise<void> => {
@@ -343,11 +347,13 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
     const paths = selectionPaths(selected)
     if (paths.length === 0) return
     setSubmitting(true)
-    setError(null)
+    setSubmitError(null)
     try {
       await onConfirm(paths)
     } catch (failure) {
-      setError(messageOf(failure))
+      // Shown beside the footer: the listing state stays intact, so the rows
+      // (and the selection) remain usable for a corrected attempt.
+      setSubmitError(messageOf(failure))
     } finally {
       // The owner may settle the failure itself and keep this dialog open, so
       // the busy state always comes back down.
@@ -497,7 +503,7 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
                 </button>
               </span>
             ))}
-            {selected.length >= HARD_MAX_PATHS ? (
+            {selected.length >= cap ? (
               <span style={panelStyles.capNote}>{t('dialog.max')}</span>
             ) : null}
           </div>
@@ -506,6 +512,11 @@ export function MultiFolderDialog(props: MultiFolderDialogProps): React.ReactEle
         {overrides?.error !== undefined && overrides.error !== null ? (
           <div role="alert" style={panelStyles.error}>
             {overrides.error}
+          </div>
+        ) : null}
+        {submitError !== null && submitError !== overrides?.error ? (
+          <div role="alert" style={panelStyles.error}>
+            {submitError}
           </div>
         ) : null}
 

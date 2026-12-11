@@ -12,7 +12,7 @@
  * @module dsh-multi-workspace/host/prompt
  */
 import { readFileSync, realpathSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { MANIFEST_FILE } from '../shared/rpc.js'
 
 /** Unique name of the context contribution. */
@@ -93,7 +93,52 @@ export function isInsideRoot(candidate: string, roots: readonly string[]): boole
 }
 
 function matchesRoot(normalized: string, roots: readonly string[]): boolean {
-  return roots.some(root => normalized === root || normalized.startsWith(`${root}${sep}`))
+  return matchingRoot(normalized, roots) !== undefined
+}
+
+/**
+ * The root variant a normalized directory sits in.
+ * @param normalized - absolute directory.
+ * @param roots - absolute root variants.
+ * @returns the matching root, or undefined.
+ */
+function matchingRoot(normalized: string, roots: readonly string[]): string | undefined {
+  return roots.find(root => normalized === root || normalized.startsWith(`${root}${sep}`))
+}
+
+/** Where a Session directory sits inside the combined-workspace root. */
+export interface CombinedLocation {
+  /** The combined workspace directory (`<root>/<id>`), or the root itself. */
+  workspacePath: string
+  /** Entry name of the member the directory is inside, when it is below one. */
+  member?: string
+}
+
+/**
+ * Locate a Session directory inside the combined-workspace root. The runtime
+ * does not resolve links on `cd`, so a Session that followed the guidance into
+ * a member reports `<root>/<id>/<member>/...`; the workspace is still `<root>/<id>`.
+ * @param cwd - effective Session directory.
+ * @param roots - absolute root variants.
+ * @returns the workspace directory and member, or undefined outside the root.
+ */
+export function locateCombined(cwd: string, roots: readonly string[]): CombinedLocation | undefined {
+  let normalized = resolve(cwd)
+  let root = matchingRoot(normalized, roots)
+  if (root === undefined) {
+    try {
+      normalized = resolve(realpathSync(normalized))
+    } catch {
+      return undefined
+    }
+    root = matchingRoot(normalized, roots)
+    if (root === undefined) return undefined
+  }
+  const rest = relative(root, normalized)
+  if (rest === '') return { workspacePath: normalized }
+  const [id, member] = rest.split(/[\\/]+/)
+  const workspacePath = join(root, id as string)
+  return member === undefined || member === '' ? { workspacePath } : { workspacePath, member }
 }
 
 /**
@@ -138,19 +183,30 @@ export function readWorkspaceMembers(workspacePath: string): WorkspaceMember[] {
  * Build the model-facing guidance for one combined workspace.
  * @param workspacePath - effective Session directory (the combined workspace).
  * @param members - recorded member links, if available.
+ * @param position - the Session's own directory when it has moved below the
+ *   workspace root, and the member it is inside.
  * @returns one concise context block explaining the tool differences.
  */
 export function buildCombinedWorkspaceGuidance(
   workspacePath: string,
   members: readonly WorkspaceMember[] = [],
+  position: { cwd?: string; member?: string } = {},
 ): string {
   const memberLines =
     members.length === 0
       ? ''
       : `\nMembers:\n${members.map(member => `- ${member.name} -> ${member.target}`).join('\n')}\n`
-  return `This Session's directory is a combined workspace created by dsh-multi-workspace:
+  const insideMember = position.member !== undefined
+  const target = members.find(member => member.name === position.member)?.target
+  const header = insideMember
+    ? `This Session is working inside member \`${position.member}\`${target === undefined ? '' : ` (${target})`} of a combined workspace created by dsh-multi-workspace:
 ${workspacePath}
-It is a directory of symlinks to independent project folders, not a Git repository.
+Current directory: ${position.cwd ?? workspacePath}
+Inside a member, Git, worktrees, grep and glob behave as in any project; the notes below apply at the combined root.`
+    : `This Session's directory is a combined workspace created by dsh-multi-workspace:
+${workspacePath}`
+  return `${header}
+The combined root is a directory of symlinks to independent project folders, not a Git repository.
 ${memberLines}
 - Worktrees: do not call create_worktree at this root (it fails with "not a git repository"). Create it inside the member's pool: either \`working_directory({ "cd": "<member>" })\` first and then \`create_worktree\` (the runtime makes the pool and its \`.gitignore\`), or \`git -C <member> worktree add <member>/.agents/worktrees/<name> -b <branch>\`. Never create sibling worktree directories.
 - grep/glob: a search started here skips the symlinked members; search a member path explicitly (\`<member>/...\`) or use bash \`rg --follow\`.
@@ -181,8 +237,14 @@ export function registerCombinedWorkspaceGuidance(ctx: PromptHostContextLike, op
       required: true,
       text: assemble => {
         const cwd = options.resolveCwd(assemble.agent?.session)
-        if (cwd === undefined || !isInsideRoot(cwd, roots)) return ''
-        return buildCombinedWorkspaceGuidance(cwd, readWorkspaceMembers(cwd))
+        if (cwd === undefined || cwd.trim() === '') return ''
+        const location = locateCombined(cwd, roots)
+        if (location === undefined) return ''
+        const members = readWorkspaceMembers(location.workspacePath)
+        return buildCombinedWorkspaceGuidance(location.workspacePath, members, {
+          cwd: resolve(cwd),
+          ...(location.member === undefined ? {} : { member: location.member }),
+        })
       },
     })
   })

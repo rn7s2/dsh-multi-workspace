@@ -39,7 +39,7 @@ export const zh: Record<string, string> = {
   'manage.add.pending': '正在添加…',
   'manage.remove.heading': '从“{name}”移除文件夹',
   'manage.remove.inUseTag': '有会话正在使用',
-  'manage.remove.inUseWarning': '有正在运行的会话在这些文件夹中工作：{names}。移除后它们的将会立即失效。',
+  'manage.remove.inUseWarning': '有正在运行的会话在这些文件夹中工作：{names}。移除后，这些会话将立即无法访问它们。',
   'manage.retry': '重试',
   'manage.remove.subtitle': '只移除链接，磁盘上的文件夹保持原样。',
   'manage.remove.confirm': '移除',

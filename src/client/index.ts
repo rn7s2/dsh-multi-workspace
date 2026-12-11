@@ -103,9 +103,28 @@ interface ClientContext {
   remote: ClientRemoteService
   /** Read a service without declaring it in `inject` (used for the mounted namespace). */
   get(name: string): unknown
-  /** Register a callback that runs once the given services exist. */
-  inject(dependencies: string[], callback: (scope: { contextMenus: ContextMenusLike }) => (() => void) | void): () => void
+  /** Register a callback that runs once the given services exist; returns the owning fiber. */
+  inject(
+    dependencies: string[],
+    callback: (scope: { contextMenus: ContextMenusLike }) => (() => void) | void,
+  ): InjectionHandle
   effect(callback: () => (() => void) | void, label?: string): () => void
+}
+
+/** What `ctx.inject` hands back: a Cordis fiber (or, on older runtimes, a disposer). */
+type InjectionHandle = { dispose?: () => unknown } | (() => unknown) | undefined
+
+/**
+ * Dispose one `ctx.inject` registration whatever shape the runtime returned.
+ * @param handle - the fiber or disposer.
+ */
+function disposeInjection(handle: InjectionHandle): void {
+  try {
+    if (typeof handle === 'function') handle()
+    else if (handle !== undefined && typeof handle.dispose === 'function') void handle.dispose()
+  } catch {
+    // Already disposed with the plugin's own fiber.
+  }
 }
 
 /**
@@ -145,7 +164,6 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
   }, 'multi-workspace: picker dictionaries')
 
   const translate = ctx.locale.bind(NS)
-  const message = translate('picker.message')
 
   // `remote.multiWorkspace` is mounted by the contribution above, so it cannot
   // be named in the plugin's `inject` list (that would deadlock activation).
@@ -178,7 +196,8 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
     pick,
     list,
     createCombined,
-    message,
+    // Read at injection time so the prompt follows a language switch.
+    message: translate('picker.message'),
     t: translate,
   })
 
@@ -211,10 +230,10 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
   // Workspace menu rows: both are additive data contributions, so the shipped
   // Rename / Delete rows stay exactly where they are. The callback runs only
   // while the optional context-menu service is present, and its registration
-  // is disposed with the injection it was made under.
-  ctx.effect(
-    () =>
-      ctx.inject(['contextMenus'], scope => scope.contextMenus.register({
+  // is disposed with the injection it was made under. `ctx.inject` returns a
+  // fiber rather than a disposer, so it is called directly (an effect callback
+  // must return a function) and disposed explicitly on unload.
+  const menuFiber = ctx.inject(['contextMenus'], scope => scope.contextMenus.register({
         id: 'multi-workspace.folders',
         target: 'workspace',
         order: 120,
@@ -253,9 +272,7 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
           }
           return rows
         },
-      })),
-    'multi-workspace: workspace menu rows',
-  )
+      }))
 
   // The surfaces those rows raise live in the frame-wide layer so they outlive
   // the menu that opened them.
@@ -271,6 +288,7 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
   )
 
   return async () => {
+    disposeInjection(menuFiber)
     disposeSurface()
     disposeSlots()
     disposeLocale()

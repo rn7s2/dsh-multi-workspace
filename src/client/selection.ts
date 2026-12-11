@@ -21,16 +21,18 @@ export function selectionHas(selected: readonly DirectoryEntry[], path: string):
  * Add or remove one folder, preserving pick order.
  * @param selected - current selection in pick order.
  * @param entry - folder row to toggle.
- * @returns the next selection; the same array reference when the hard cap is reached.
+ * @param cap - most folders the selection may hold; defaults to the hard cap.
+ * @returns the next selection; the same array reference when the cap is reached.
  */
 export function toggleSelection(
   selected: readonly DirectoryEntry[],
   entry: DirectoryEntry,
+  cap: number = HARD_MAX_PATHS,
 ): DirectoryEntry[] {
   if (selectionHas(selected, entry.path)) {
     return selected.filter(candidate => candidate.path !== entry.path)
   }
-  if (selected.length >= HARD_MAX_PATHS) return selected as DirectoryEntry[]
+  if (selected.length >= Math.min(cap, HARD_MAX_PATHS)) return selected as DirectoryEntry[]
   return [...selected, entry]
 }
 
