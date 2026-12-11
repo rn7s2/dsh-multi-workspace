@@ -378,6 +378,22 @@ describe('readCombinedWorkspace', () => {
     await expect(readCombinedWorkspace(dir)).resolves.toBeNull()
   })
 
+  it('rejects a manifest whose link names could escape the directory', async () => {
+    for (const name of ['..', '.', '../outside', 'a/b', 'a\\b']) {
+      const dir = await makeSource(`escape-${String(name.length)}-${name.replace(/[^a-z]/g, 'x')}`)
+      await writeFile(
+        join(dir, MANIFEST_FILE),
+        JSON.stringify({
+          version: 2,
+          kind: 'dsh-multi-workspace',
+          title: 't',
+          links: [{ name, target: '/src/alpha' }],
+        }),
+      )
+      await expect(readCombinedWorkspace(dir)).resolves.toBeNull()
+    }
+  })
+
   it('reads a pre-UUID manifest and treats its title as derived', async () => {
     const dir = await makeSource('legacy')
     await writeFile(

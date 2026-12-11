@@ -13,6 +13,7 @@
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import type { DirectoryListing } from '../shared/listing.js'
+import { HARD_MAX_PATHS } from '../shared/naming.js'
 import { MIN_MEMBERS, type WorkspaceMemberInfo } from '../shared/rpc.js'
 import { MultiFolderDialog, panelStyles } from './dialog.js'
 import { isPickUnavailable, messageOf } from './errors.js'
@@ -153,6 +154,8 @@ function AppendSurface(
         pending: t('manage.add.pending'),
         error,
         exclude: request.members.map(member => member.target),
+        // The Host caps the workspace, not the pick: leave room for the members.
+        maxSelection: HARD_MAX_PATHS - request.members.length,
       }}
     />
   )

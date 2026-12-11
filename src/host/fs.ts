@@ -534,9 +534,12 @@ export async function readCombinedWorkspace(dir: string): Promise<CombinedWorksp
  * @returns true when the directory was removed, false when foreign content kept it.
  */
 export async function dissolveWorkspaceDirectory(dir: string): Promise<boolean> {
-  const workspace = await readCombinedWorkspace(dir)
-  if (workspace === null) return false
-  await withWorkspaceLock(dir, async () => {
+  // Read, unlink, and rmdir under one lock: an add landing between a read made
+  // outside it and the unlinking would leave a live link behind a deleted
+  // manifest — a directory nobody could adopt or clean up again.
+  return await withWorkspaceLock(dir, async () => {
+    const workspace = await readCombinedWorkspace(dir)
+    if (workspace === null) return false
     for (const link of workspace.links) {
       const entryPath = join(dir, link.name)
       const info = await lstat(entryPath).catch(() => null)
@@ -546,7 +549,7 @@ export async function dissolveWorkspaceDirectory(dir: string): Promise<boolean> 
     try {
       names = await readdir(dir)
     } catch {
-      return
+      return false
     }
     for (const name of names) {
       if (!isManifestArtifact(name)) continue
@@ -554,14 +557,14 @@ export async function dissolveWorkspaceDirectory(dir: string): Promise<boolean> 
       const info = await lstat(entryPath).catch(() => null)
       if (info !== null && info.isFile()) await unlink(entryPath).catch(() => undefined)
     }
+    try {
+      await rmdir(dir)
+      return true
+    } catch {
+      // Anything left is not ours: keep it, and keep the directory with it.
+      return false
+    }
   })
-  try {
-    await rmdir(dir)
-    return true
-  } catch {
-    // Anything left is not ours: keep it, and keep the directory with it.
-    return false
-  }
 }
 
 /**
@@ -809,11 +812,24 @@ function parseLinks(value: unknown): WorkspaceLink[] | null {
     if (typeof entry !== 'object' || entry === null) return null
     const name = (entry as { name?: unknown }).name
     const target = (entry as { target?: unknown }).target
-    if (typeof name !== 'string' || name === '') return null
+    // A name is one entry of the workspace directory: a separator, `.`, or
+    // `..` would let a corrupt manifest steer unlink/rmdir outside it.
+    if (typeof name !== 'string' || !isPlainEntryName(name)) return null
     if (typeof target !== 'string' || target === '') return null
     links.push({ name, target })
   }
   return links
+}
+
+/**
+ * Whether a manifest link name addresses exactly one entry of its directory.
+ * @param name - recorded entry name.
+ * @returns false for empty names, `.`, `..`, separators, and control characters.
+ */
+function isPlainEntryName(name: string): boolean {
+  if (name === '' || name === '.' || name === '..') return false
+  // eslint-disable-next-line no-control-regex
+  return !/[\\/\u0000-\u001f]/.test(name)
 }
 
 /**

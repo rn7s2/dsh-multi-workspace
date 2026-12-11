@@ -183,3 +183,28 @@ describe('MultiFolderDialog append variant', () => {
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(['/tmp/beta']))
   })
 })
+
+describe('MultiFolderDialog review fixes', () => {
+  it('keeps the folder rows and selection when confirming fails', async () => {
+    const onConfirm = vi.fn(async () => {
+      throw new Error('Folder already selected')
+    })
+    renderDialog({ onConfirm })
+    await screen.findByRole('checkbox', { name: 'alpha' })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alpha' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'beta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'dialog.create' }))
+    expect(await screen.findByText('Folder already selected')).toBeTruthy()
+    expect((screen.getByRole('checkbox', { name: 'alpha' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByRole('checkbox', { name: 'beta' })).toBeTruthy()
+  })
+
+  it('caps the selection at the room the workspace has left', async () => {
+    renderDialog({ overrides: { maxSelection: 1, confirm: 'add' } })
+    await screen.findByRole('checkbox', { name: 'alpha' })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'alpha' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'beta' }))
+    expect((screen.getByRole('checkbox', { name: 'beta' }) as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByText('dialog.max')).toBeTruthy()
+  })
+})

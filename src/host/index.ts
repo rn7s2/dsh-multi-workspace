@@ -333,6 +333,28 @@ async function applyEdit(
 }
 
 /**
+ * Bring the manifest title in step with the registry before an edit. A rename
+ * made while the plugin was disabled (or whose sync failed) never reached the
+ * manifest, which would still claim an automatic title; the edit would then
+ * recompute it and overwrite the operator's choice.
+ * @param ctx - Host plugin context.
+ * @param rootDir - combined-workspace root.
+ * @param path - directory named by the edit request.
+ */
+async function reconcileTitle(ctx: HostContext, rootDir: string, path: string): Promise<void> {
+  try {
+    const workspace = await readCombinedWorkspaceWithin(path, rootDir)
+    if (workspace === null) return
+    const owner = await ownedWorkspace(registryOf(ctx), workspace.dir)
+    const title = owner?.title
+    if (typeof title !== 'string' || title === '' || title === workspace.title) return
+    await syncWorkspaceTitle(workspace.dir, title)
+  } catch {
+    // The edit itself reports any real problem with the directory.
+  }
+}
+
+/**
  * Follow Workspace-record deletions and drop the directory behind a workspace
  * that never owned a Session. A directory whose workspace held Sessions is
  * kept: those Sessions keep the path as their recorded cwd, and the directory
@@ -373,8 +395,13 @@ function registerDirectoryCleanup(ctx: HostContext, rootDir: string): void {
       })
       // The shipped Rename dialog writes the registry, not our manifest; keep
       // the two in step so a later membership change cannot undo that rename.
+      // Only a combined workspace under our own root is ours to rewrite: a
+      // stray manifest in an ordinary project folder is left alone.
       if (typeof record.title === 'string' && record.title !== '') {
-        void syncWorkspaceTitle(record.path, record.title).catch(() => undefined)
+        const title = record.title
+        void readCombinedWorkspaceWithin(record.path, rootDir)
+          .then(workspace => (workspace === null ? false : syncWorkspaceTitle(workspace.dir, title)))
+          .catch(() => undefined)
       }
       return
     }
@@ -420,6 +447,7 @@ async function dropDirectory(rootDir: string, path: string): Promise<void> {
  * @returns the mounted-ready service.
  */
 export function createMultiWorkspaceService(ctx: HostContext, rootDir: string): MultiWorkspaceService {
+  let pickInFlight = false
   const service = {
     async pick(message: string): Promise<string[] | null> {
       const connection = ctx.get('connection') as
@@ -437,6 +465,15 @@ export function createMultiWorkspaceService(ctx: HostContext, rootDir: string): 
           { reason: blocker },
         )
       }
+      // One panel at a time: a second request would stack another modal dialog
+      // whose answer belongs to a different flow.
+      if (pickInFlight) {
+        throw new RemoteFailure(
+          'multi-workspace/pick-busy',
+          'A folder panel is already open on this host; finish or cancel it first.',
+        )
+      }
+      pickInFlight = true
       try {
         return await pickNativeDirectories(message)
       } catch (error) {
@@ -445,6 +482,8 @@ export function createMultiWorkspaceService(ctx: HostContext, rootDir: string): 
         throw new RemoteFailure('multi-workspace/pick-unavailable', errorMessage(error), {
           reason: 'native-failed',
         })
+      } finally {
+        pickInFlight = false
       }
     },
     async list(path: string | null): Promise<DirectoryListing> {
@@ -550,6 +589,7 @@ export function createMultiWorkspaceService(ctx: HostContext, rootDir: string): 
           issues: parsed.error.issues.map(issue => issue.message),
         })
       }
+      await reconcileTitle(ctx, rootDir, parsed.data.path)
       return await applyEdit(ctx, rootDir, () =>
         addFolders(parsed.data.path, parsed.data.paths, { rootDir, ...siblingOptions(ctx) }),
       )
@@ -561,6 +601,7 @@ export function createMultiWorkspaceService(ctx: HostContext, rootDir: string): 
           issues: parsed.error.issues.map(issue => issue.message),
         })
       }
+      await reconcileTitle(ctx, rootDir, parsed.data.path)
       return await applyEdit(ctx, rootDir, () =>
         removeFolders(parsed.data.path, parsed.data.names, { rootDir, ...siblingOptions(ctx) }),
       )

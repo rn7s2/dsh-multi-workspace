@@ -467,3 +467,27 @@ describe('review fixes: inspection scope and session awareness', () => {
     expect(again.titleAuto).toBe(true)
   })
 })
+
+describe('review fixes: title reconciliation', () => {
+  it('keeps a rename that never reached the manifest when folders change', async () => {
+    await mkdir(join(base, 'gamma'), { recursive: true })
+    const rootDir = join(base, 'workspaces')
+    const { registry, records } = makeRegistry()
+    const service = makeServiceWithRegistry(rootDir, registry)
+    const created = await service.create({ paths: [join(base, 'alpha'), join(base, 'beta')] })
+    // Renamed in the registry while the plugin was not listening.
+    const record = records[0]
+    if (record !== undefined) record.title = 'My project'
+
+    const updated = await service.addFolders({ path: created.path, paths: [join(base, 'gamma')] })
+
+    expect(updated.title).toBe('My project')
+    expect(updated.titleAuto).toBe(false)
+    expect(records[0]?.title).toBe('My project')
+    const manifest = JSON.parse(await readFile(join(created.path, MANIFEST_FILE), 'utf8')) as {
+      title: string
+      titleAuto: boolean
+    }
+    expect(manifest).toMatchObject({ title: 'My project', titleAuto: false })
+  })
+})

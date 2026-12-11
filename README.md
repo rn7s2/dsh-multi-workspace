@@ -50,7 +50,7 @@ cd dsh-multi-workspace && pnpm install && pnpm build
 dsh plugin --profile desktop add "$PWD"
 ```
 
-Requires DeepSeek Harness **0.2.1-rc.3+**. On a local macOS desktop the picker is the native folder
+Requires DeepSeek Harness **0.2.1-rc.5+** (below 0.3.0). On a local macOS desktop the picker is the native folder
 panel; in the Web profile it is the plugin's in-app browser, so remote Linux hosts work too.
 
 > Troubleshooting: if the "Add workspace" button disappears, the bundle was installed without its
@@ -68,6 +68,8 @@ note for combined workspaces; the essentials:
 - **grep / glob** — search a member path explicitly, or use `bash` + `rg --follow`; a search started
   at the root skips the symlinked members.
 - **read / edit / write / bash** — follow the symlinks and work on the real folders.
+- **Inside a member** — after `working_directory({ cd: "<member>" })` the note says which member the
+  session is in; Git, worktrees, and search behave normally there.
 - **`workspace-write`** — member folders are outside the sandbox root, so writes there are denied.
   Switching the session to Full access fixes it; when a write is denied the model mentions it once,
   does not block the task, and continues with permitted work.
