@@ -36,4 +36,10 @@ export interface DirectoryListing {
   entries: DirectoryEntry[]
   /** True when the level was cut at the Host's complete-result bound. */
   truncated: boolean
+  /**
+   * Filesystem roots the operator can switch between when the Host has more
+   * than one (the drives of a Windows Host: `C:\`, `D:\`, ...). Absent on
+   * single-root POSIX Hosts.
+   */
+  roots?: DirectoryEntry[]
 }

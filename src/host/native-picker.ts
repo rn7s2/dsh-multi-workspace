@@ -1,7 +1,11 @@
 /**
- * Native macOS multi-folder picker.
+ * Native multi-folder pickers for macOS and Windows.
  *
- * The panel is a scripted AppKit `NSOpenPanel` run by the system JXA host
+ * On Windows the shell's `IFileOpenDialog` runs in folder-picking,
+ * multiple-selection mode inside Windows PowerShell (see
+ * {@link windowsDialogScript}).
+ *
+ * On macOS the panel is a scripted AppKit `NSOpenPanel` run by the system JXA host
  * (`osascript -l JavaScript`), with `allowsMultipleSelection` enabled. The
  * dialog is native OS chrome and runs modal on the host display; the picked
  * paths come back as one JSON array on stdout, and a cancel prints nothing.
@@ -11,8 +15,8 @@
  * behavior, so without that menu the panel's text fields (Go to Folder,
  * Search) cannot paste. The prompt arrives as argv, never as source.
  *
- * Only macOS is supported for now; other platforms reject with an actionable
- * message.
+ * Other platforms reject with an actionable message; the Client then uses its
+ * in-app browser.
  *
  * @module dsh-multi-workspace/host/native-picker
  */
@@ -51,6 +55,198 @@ function run(argv) {
   return JSON.stringify(paths);
 }`
 
+/**
+ * The Windows folder dialog: the shell's `IFileOpenDialog` (the same dialog
+ * Explorer-based apps use) with folder picking and multiple selection enabled.
+ * The result is printed as ASCII-only JSON (`\uXXXX` escapes), so the console
+ * code page cannot mangle non-ASCII paths; a cancel prints nothing.
+ */
+const WINDOWS_DIALOG_CS = `
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace DshMultiWorkspace {
+  [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+  internal class FileOpenDialogClass {}
+
+  [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  internal interface IShellItem {
+    void BindToHandler(IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid bhid, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppv);
+    void GetParent(out IShellItem ppsi);
+    void GetDisplayName(uint sigdnName, out IntPtr ppszName);
+    void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
+    void Compare(IShellItem psi, uint hint, out int piOrder);
+  }
+
+  [ComImport, Guid("B63EA76D-1F85-456F-A19C-48159EFA858B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  internal interface IShellItemArray {
+    void BindToHandler(IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid bhid, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppvOut);
+    void GetPropertyStore(int flags, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppv);
+    void GetPropertyDescriptionList(IntPtr keyType, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IntPtr ppv);
+    void GetAttributes(int attribFlags, uint sfgaoMask, out uint psfgaoAttribs);
+    void GetCount(out uint pdwNumItems);
+    void GetItemAt(uint dwIndex, out IShellItem ppsi);
+    void EnumItems(out IntPtr ppenumShellItems);
+  }
+
+  [ComImport, Guid("D57C7288-D4AD-4768-BE02-9D969532D960"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  internal interface IFileOpenDialog {
+    [PreserveSig] int Show(IntPtr parent);
+    void SetFileTypes(uint cFileTypes, IntPtr rgFilterSpec);
+    void SetFileTypeIndex(uint iFileType);
+    void GetFileTypeIndex(out uint piFileType);
+    void Advise(IntPtr pfde, out uint pdwCookie);
+    void Unadvise(uint dwCookie);
+    void SetOptions(uint fos);
+    void GetOptions(out uint pfos);
+    void SetDefaultFolder(IShellItem psi);
+    void SetFolder(IShellItem psi);
+    void GetFolder(out IShellItem ppsi);
+    void GetCurrentSelection(out IShellItem ppsi);
+    void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+    void GetFileName(out IntPtr pszName);
+    void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);
+    void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);
+    void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string pszLabel);
+    void GetResult(out IShellItem ppsi);
+    void AddPlace(IShellItem psi, int fdap);
+    void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string pszDefaultExtension);
+    void Close(int hr);
+    void SetClientGuid([MarshalAs(UnmanagedType.LPStruct)] Guid guid);
+    void ClearClientData();
+    void SetFilter(IntPtr pFilter);
+    void GetResults(out IShellItemArray ppenum);
+    void GetSelectedItems(out IShellItemArray ppsai);
+  }
+
+  public static class FolderPicker {
+    const uint FOS_NOCHANGEDIR = 0x8;
+    const uint FOS_PICKFOLDERS = 0x20;
+    const uint FOS_FORCEFILESYSTEM = 0x40;
+    const uint FOS_ALLOWMULTISELECT = 0x200;
+    const uint FOS_PATHMUSTEXIST = 0x800;
+    const uint SIGDN_FILESYSPATH = 0x80058000;
+    const int ERROR_CANCELLED = unchecked((int)0x800704C7);
+
+    public static string Pick(IntPtr owner, string title) {
+      IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialogClass();
+      try {
+        uint options;
+        dialog.GetOptions(out options);
+        dialog.SetOptions(options | FOS_NOCHANGEDIR | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | FOS_PATHMUSTEXIST);
+        dialog.SetClientGuid(new Guid("6F3C4A52-2D7B-4E8A-9C61-5B0D7E2A9F14"));
+        if (!String.IsNullOrEmpty(title)) dialog.SetTitle(title);
+        int hr = dialog.Show(owner);
+        if (hr == ERROR_CANCELLED) return "";
+        if (hr != 0) Marshal.ThrowExceptionForHR(hr);
+        IShellItemArray results;
+        dialog.GetResults(out results);
+        uint count;
+        results.GetCount(out count);
+        StringBuilder json = new StringBuilder("[");
+        for (uint i = 0; i < count; i++) {
+          IShellItem item;
+          results.GetItemAt(i, out item);
+          IntPtr raw;
+          item.GetDisplayName(SIGDN_FILESYSPATH, out raw);
+          string path;
+          try { path = Marshal.PtrToStringUni(raw); } finally { Marshal.FreeCoTaskMem(raw); }
+          if (i > 0) json.Append(',');
+          Quote(json, path);
+        }
+        return json.Append(']').ToString();
+      } finally {
+        Marshal.ReleaseComObject(dialog);
+      }
+    }
+
+    static void Quote(StringBuilder json, string value) {
+      json.Append('"');
+      foreach (char c in value) {
+        if (c == '"' || c == '\\\\') { json.Append('\\\\').Append(c); }
+        else if (c < 0x20 || c > 0x7E) { json.Append("\\\\u").Append(((int)c).ToString("x4")); }
+        else { json.Append(c); }
+      }
+      json.Append('"');
+    }
+  }
+}
+`
+
+/**
+ * Build the PowerShell script that shows the Windows folder dialog.
+ *
+ * The prompt travels as base64 inside the script and the whole script as
+ * `-EncodedCommand`, so no operator text is ever parsed by a shell. A hidden
+ * topmost owner window keeps the dialog in front of the app that asked for it.
+ *
+ * @param message - prompt shown in the dialog's title bar.
+ * @returns the script source.
+ */
+export function windowsDialogScript(message: string): string {
+  const encodedMessage = Buffer.from(message, 'utf8').toString('base64')
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$ProgressPreference = 'SilentlyContinue'",
+    'try {',
+    '  Add-Type -AssemblyName System.Windows.Forms',
+    `  Add-Type -TypeDefinition @'\n${WINDOWS_DIALOG_CS}\n'@`,
+    `  $message = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encodedMessage}'))`,
+    '  $owner = New-Object System.Windows.Forms.Form',
+    '  $owner.TopMost = $true',
+    '  $owner.ShowInTaskbar = $false',
+    "  $owner.FormBorderStyle = 'None'",
+    "  $owner.StartPosition = 'CenterScreen'",
+    '  $owner.Size = New-Object System.Drawing.Size(1, 1)',
+    '  $owner.Opacity = 0',
+    '  $owner.Show()',
+    '  $owner.Activate()',
+    '  try {',
+    '    $selection = [DshMultiWorkspace.FolderPicker]::Pick($owner.Handle, $message)',
+    '  } finally {',
+    '    $owner.Close()',
+    '    $owner.Dispose()',
+    '  }',
+    '  [Console]::Out.Write($selection)',
+    '} catch {',
+    '  [Console]::Error.Write($_.Exception.Message)',
+    '  exit 1',
+    '}',
+  ].join('\n')
+}
+
+/**
+ * Full path of Windows PowerShell 5.1, which every supported Windows x64
+ * release ships; resolving it from `SystemRoot` keeps a PATH entry from
+ * substituting another binary.
+ * @param env - process environment.
+ * @returns the absolute executable path.
+ */
+export function windowsPowerShellPath(env: NodeJS.ProcessEnv = process.env): string {
+  const systemRoot = (env['SystemRoot'] ?? env['SYSTEMROOT'] ?? '').trim() || 'C:\\Windows'
+  return `${systemRoot.replace(/[\\/]+$/, '')}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+}
+
+/**
+ * Argv that runs one PowerShell script without a profile, a console window,
+ * or execution-policy prompts.
+ * @param script - PowerShell source.
+ * @returns the arguments for `powershell.exe`.
+ */
+export function windowsPowerShellArgs(script: string): string[] {
+  return [
+    '-NoLogo',
+    '-NoProfile',
+    '-NonInteractive',
+    '-Sta',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64'),
+  ]
+}
+
 /** One completed native command. */
 export interface NativeCommandResult {
   readonly stdout: string
@@ -73,15 +269,19 @@ export interface NativePickerOptions {
   command?: string
 }
 
-/** Facts that make a local macOS folder panel unusable for this Client. */
-export type NativePanelBlocker = 'platform' | 'ssh' | 'remote-authority'
+/** Facts that make a local OS folder panel unusable for this Client. */
+export type NativePanelBlocker = 'platform' | 'ssh' | 'remote-authority' | 'no-desktop'
+
+/** Platforms with a native multi-folder panel. */
+const NATIVE_PLATFORMS: readonly NodeJS.Platform[] = ['darwin', 'win32']
 
 /**
  * Decide whether this host can show an OS folder panel to the operator.
  *
  * The panel opens on the host's display, so it only makes sense when the host
- * is a local macOS machine, not an SSH launch, and not a Web deployment that
- * admits remote authorities. Anything else falls back to the in-app browser.
+ * is a local macOS or Windows machine, not an SSH launch, not a Windows
+ * service without an interactive desktop, and not a Web deployment that admits
+ * remote authorities. Anything else falls back to the in-app browser.
  *
  * @param options - platform, environment, and the Connection trust fact.
  * @returns the blocking reason, or null when the native panel may be used.
@@ -94,11 +294,15 @@ export function nativePanelBlocker(
   } = {},
 ): NativePanelBlocker | null {
   const platform = options.platform ?? process.platform
-  if (platform !== 'darwin') return 'platform'
+  if (!NATIVE_PLATFORMS.includes(platform)) return 'platform'
   const env = options.env ?? process.env
   if ((env['SSH_CONNECTION'] ?? '').trim() !== '' || (env['SSH_TTY'] ?? '').trim() !== '') {
     return 'ssh'
   }
+  // Interactive Windows logons (console or RDP) carry SESSIONNAME; services and
+  // scheduled tasks run without a visible desktop, where a dialog would wait
+  // forever for a click nobody can make.
+  if (platform === 'win32' && (env['SESSIONNAME'] ?? '').trim() === '') return 'no-desktop'
   if (options.allowsRemoteAuthorities === true) return 'remote-authority'
   return null
 }
@@ -111,7 +315,8 @@ export function nativePanelBlocker(
  */
 export const runNativeCommand: NativeCommandRunner = async (command, args) =>
   await new Promise<NativeCommandResult>((resolve, reject) => {
-    const child = spawn(command, [...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    // windowsHide keeps a console window from flashing up behind the dialog.
+    const child = spawn(command, [...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     let stdout = ''
     let stderr = ''
     child.stdout.setEncoding('utf8')
@@ -166,7 +371,8 @@ export function parsePickerOutput(stdout: string): string[] | null {
 }
 
 /**
- * Open the native macOS folder panel with multiple selection enabled.
+ * Open the native folder panel with multiple selection enabled: the AppKit
+ * open panel on macOS, the shell folder dialog on Windows.
  * @param message - prompt shown inside the panel.
  * @param options - platform/runner overrides.
  * @returns the picked absolute folder paths, or null when the operator cancels.
@@ -177,13 +383,18 @@ export async function pickNativeDirectories(
   options: NativePickerOptions = {},
 ): Promise<string[] | null> {
   const platform = options.platform ?? process.platform
-  if (platform !== 'darwin') {
-    throw new Error(
-      'The multi-folder picker is only supported on macOS for now; this host runs on ' + platform + '.',
-    )
-  }
   const run = options.run ?? runNativeCommand
-  const command = options.command ?? 'osascript'
-  const result = await run(command, ['-l', 'JavaScript', '-e', MAC_PANEL, message])
-  return parsePickerOutput(result.stdout)
+  if (platform === 'darwin') {
+    const command = options.command ?? 'osascript'
+    const result = await run(command, ['-l', 'JavaScript', '-e', MAC_PANEL, message])
+    return parsePickerOutput(result.stdout)
+  }
+  if (platform === 'win32') {
+    const command = options.command ?? windowsPowerShellPath()
+    const result = await run(command, windowsPowerShellArgs(windowsDialogScript(message)))
+    return parsePickerOutput(result.stdout)
+  }
+  throw new Error(
+    'The native multi-folder picker is only supported on macOS and Windows; this host runs on ' + platform + '.',
+  )
 }

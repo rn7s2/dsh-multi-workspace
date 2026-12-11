@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { apply as applyHost, createMultiWorkspaceService } from '../src/host/index.js'
 import { MANIFEST_FILE } from '../src/shared/rpc.js'
 import { isUuid } from '../src/shared/uuid.js'
@@ -61,14 +61,45 @@ describe('multiWorkspace service list', () => {
 })
 
 describe('multiWorkspace service pick', () => {
-  it.skipIf(process.platform === 'darwin')(
-    'refuses the native panel on a non-macOS host',
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.skipIf(process.platform === 'darwin' || process.platform === 'win32')(
+    'refuses the native panel on a host without one',
     async () => {
       const service = makeService(join(base, 'workspaces'))
       await expect(service.pick('choose')).rejects.toMatchObject({
         isDSHRemoteError: true,
         code: 'multi-workspace/pick-unavailable',
         details: { reason: 'platform' },
+      })
+    },
+  )
+
+  // Both cases stop before any dialog could be spawned.
+  it.runIf(process.platform === 'darwin' || process.platform === 'win32')(
+    'refuses the native panel for an SSH launch',
+    async () => {
+      vi.stubEnv('SSH_CONNECTION', '10.0.0.1 22 10.0.0.2 22')
+      const service = makeService(join(base, 'workspaces'))
+      await expect(service.pick('choose')).rejects.toMatchObject({
+        code: 'multi-workspace/pick-unavailable',
+        details: { reason: 'ssh' },
+      })
+    },
+  )
+
+  it.runIf(process.platform === 'win32')(
+    'refuses the native panel without an interactive Windows desktop',
+    async () => {
+      vi.stubEnv('SSH_CONNECTION', '')
+      vi.stubEnv('SSH_TTY', '')
+      vi.stubEnv('SESSIONNAME', '')
+      const service = makeService(join(base, 'workspaces'))
+      await expect(service.pick('choose')).rejects.toMatchObject({
+        code: 'multi-workspace/pick-unavailable',
+        details: { reason: 'no-desktop' },
       })
     },
   )

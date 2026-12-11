@@ -7,13 +7,14 @@
  *
  * @module dsh-multi-workspace/host/fs
  */
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, symlink, unlink, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, resolve, sep } from 'node:path'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { HARD_MAX_PATHS, deriveTitleFromPaths, isAutoTitle, uniqueTitle } from '../shared/naming.js'
 import { MANIFEST_FILE, MIN_MEMBERS, type WorkspaceLink } from '../shared/rpc.js'
 import { uuidv7 } from '../shared/uuid.js'
 import { SelectionError, buildPlan, planAddition, planRemoval } from './core.js'
 import type { SelectionPlan } from './core.js'
+import { isErrorCode, isSameOrInside, linkDirectory, pathKey } from './platform.js'
 
 /** How many times a manifest write is retried after a rename race. */
 const MAX_MANIFEST_ATTEMPTS = 3
@@ -207,10 +208,10 @@ async function canonicalSource(
       `Folder path must be absolute: "${rawPath}". Choose the folder through the directory picker.`,
     )
   }
-  if (rawSeen.has(rawPath)) {
+  if (rawSeen.has(pathKey(rawPath))) {
     throw new SelectionError('duplicate-path', `Folder was selected more than once: "${rawPath}".`)
   }
-  rawSeen.add(rawPath)
+  rawSeen.add(pathKey(rawPath))
 
   let info: Awaited<ReturnType<typeof stat>>
   try {
@@ -235,13 +236,13 @@ async function canonicalSource(
   } catch (cause) {
     throw new SelectionError('path-missing', `Could not resolve folder path: "${rawPath}".`, { cause })
   }
-  if (canonicalSeen.has(canonical)) {
+  if (canonicalSeen.has(pathKey(canonical))) {
     throw new SelectionError(
       'duplicate-path',
       `Folder "${rawPath}" resolves to "${canonical}", which is already selected.`,
     )
   }
-  canonicalSeen.add(canonical)
+  canonicalSeen.add(pathKey(canonical))
 
   if (isInsideRoot(canonical, rootDir)) {
     throw new SelectionError(
@@ -353,11 +354,11 @@ async function addFoldersLocked(
   }
 
   const rawSeen = new Set<string>()
-  const canonicalSeen = new Set(workspace.links.map(link => link.target))
+  const canonicalSeen = new Set(workspace.links.map(link => pathKey(link.target)))
   const rootDir = await canonicalRoot(options.rootDir)
   const sources: string[] = []
   for (const rawPath of paths) {
-    if (canonicalSeen.has(rawPath)) {
+    if (canonicalSeen.has(pathKey(rawPath))) {
       throw new SelectionError('duplicate-path', `Folder is already part of this workspace: "${rawPath}".`)
     }
     const canonical = await canonicalSource(rawPath, rootDir, rawSeen, canonicalSeen)
@@ -368,7 +369,7 @@ async function addFoldersLocked(
   const created: WorkspaceLink[] = []
   try {
     for (const link of added) {
-      await symlink(link.target, join(workspace.dir, link.name), 'dir')
+      await linkDirectory(link.target, join(workspace.dir, link.name))
       created.push(link)
     }
   } catch (cause) {
@@ -686,12 +687,12 @@ async function findReusableDirectory(
   } catch {
     return undefined
   }
-  const wanted = [...sources].sort()
+  const wanted = sources.map(source => pathKey(source)).sort()
   for (const name of names.sort()) {
     const candidate = join(rootDir, name)
     const workspace = await readCombinedWorkspace(candidate)
     if (workspace === null) continue
-    const members = workspace.links.map(link => link.target).sort()
+    const members = workspace.links.map(link => pathKey(link.target)).sort()
     if (members.length !== wanted.length) continue
     if (members.some((member, index) => member !== wanted[index])) continue
     return candidate
@@ -713,7 +714,7 @@ async function adoptDirectory(dir: string, plan: SelectionPlan): Promise<Combine
     try {
       await lstat(join(dir, link.name))
     } catch {
-      await symlink(link.target, join(dir, link.name), 'dir')
+      await linkDirectory(link.target, join(dir, link.name))
     }
   }
   const title = existing?.title ?? plan.title
@@ -745,7 +746,7 @@ async function createWorkspaceDirectory(rootDir: string, plan: SelectionPlan): P
   try {
     await mkdir(dir)
     for (const link of plan.links) {
-      await symlink(link.target, join(dir, link.name), 'dir')
+      await linkDirectory(link.target, join(dir, link.name))
     }
     const manifest: WorkspaceManifest = {
       version: 2,
@@ -791,6 +792,11 @@ async function writeManifest(dir: string, manifest: WorkspaceManifest): Promise<
     } catch (cause) {
       lastError = cause
       await unlink(temporary).catch(() => undefined)
+      // Windows refuses to replace a file another process (an indexer, an
+      // antivirus scan, a concurrent reader) holds open; that clears quickly.
+      if (isTransientReplaceError(cause) && attempt + 1 < MAX_MANIFEST_ATTEMPTS) {
+        await new Promise(settle => setTimeout(settle, 50 * (attempt + 1)))
+      }
     }
   }
   throw new SelectionError(
@@ -798,6 +804,15 @@ async function writeManifest(dir: string, manifest: WorkspaceManifest): Promise<
     `Could not write the workspace manifest in "${dir}": ${messageOf(lastError)}`,
     { cause: lastError },
   )
+}
+
+/**
+ * Whether a failed manifest replacement is worth retrying after a short pause.
+ * @param error - rejection of the write or rename.
+ * @returns true for the sharing violations Windows reports while a file is open.
+ */
+function isTransientReplaceError(error: unknown): boolean {
+  return isErrorCode(error, 'EPERM') || isErrorCode(error, 'EACCES') || isErrorCode(error, 'EBUSY')
 }
 
 /**
@@ -850,7 +865,7 @@ async function unlinkQuietly(dir: string, links: readonly WorkspaceLink[]): Prom
  */
 async function restoreLinks(dir: string, links: readonly WorkspaceLink[]): Promise<void> {
   for (const link of links) {
-    await symlink(link.target, join(dir, link.name), 'dir').catch(() => undefined)
+    await linkDirectory(link.target, join(dir, link.name)).catch(() => undefined)
   }
 }
 
@@ -870,28 +885,13 @@ async function canonicalRoot(rootDir: string): Promise<string> {
 }
 
 /**
- * True when `candidate` is `root` itself or a descendant of it.
+ * True when `candidate` is `root` itself or a descendant of it (case-folded on
+ * Windows, where paths are case-insensitive).
  * @param candidate - canonical candidate path.
  * @param root - canonical root path.
  */
 function isInsideRoot(candidate: string, root: string): boolean {
-  if (candidate === root) return true
-  const prefix = root.endsWith(sep) ? root : `${root}${sep}`
-  return candidate.startsWith(prefix)
-}
-
-/**
- * Read an errno-style `code` off an unknown rejection value.
- * @param error - rejection value.
- * @param code - errno code to compare against.
- */
-function isErrorCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === code
-  )
+  return isSameOrInside(candidate, root)
 }
 
 /**

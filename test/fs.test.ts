@@ -1,6 +1,6 @@
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SelectionError } from '../src/host/core.js'
 import type { SelectionErrorCode } from '../src/host/core.js'
@@ -17,6 +17,9 @@ import {
 import { HARD_MAX_PATHS } from '../src/shared/naming.js'
 import { MANIFEST_FILE } from '../src/shared/rpc.js'
 import { isUuid } from '../src/shared/uuid.js'
+
+/** Directory link type any account may create (junctions need no privilege on Windows). */
+const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir'
 
 /** Parsed shape of the hidden manifest written by the Host. */
 interface Manifest {
@@ -143,7 +146,7 @@ describe('resolveSources validation', () => {
   it('rejects a second spelling that canonicalizes to an already selected folder', async () => {
     const target = await makeSource('target')
     const alias = join(sourcesDir, 'alias')
-    await symlink(target, alias, 'dir')
+    await symlink(target, alias, DIR_LINK)
     const error = await expectSelectionError(
       () => resolveSources([target, alias], { rootDir }),
       'duplicate-path',
@@ -174,7 +177,7 @@ describe('resolveSources validation', () => {
     const alpha = await makeSource('alpha')
     const beta = await makeSource('beta')
     const alias = join(sourcesDir, 'alpha-link')
-    await symlink(alpha, alias, 'dir')
+    await symlink(alpha, alias, DIR_LINK)
     await expect(resolveSources([beta, alias], { rootDir })).resolves.toEqual([
       await realpath(beta),
       await realpath(alpha),
@@ -208,7 +211,7 @@ describe('materializeWorkspace', () => {
       const entry = join(result.dir, link.name)
       expect((await lstat(entry)).isSymbolicLink()).toBe(true)
       expect(await readlink(entry)).toBe(link.target)
-      expect(link.target.startsWith('/')).toBe(true)
+      expect(isAbsolute(link.target)).toBe(true)
     }
 
     const manifest = await readManifest(result.dir)
@@ -345,7 +348,8 @@ describe('materializeWorkspace', () => {
     expect((await stat(rootDir)).isFile()).toBe(true)
   })
 
-  it.skipIf(process.getuid?.() === 0)(
+  // POSIX permission bits do not restrict directory writes on Windows.
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'fails with materialize-failed and leaves no residue when the root is not writable',
     async () => {
       const alpha = await makeSource('alpha')

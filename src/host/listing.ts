@@ -13,11 +13,12 @@
  *
  * @module dsh-multi-workspace/host/listing
  */
-import { readdir, realpath, stat } from 'node:fs/promises'
+import { opendir, readdir, realpath, stat } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { DirectoryEntry, DirectoryListing } from '../shared/listing.js'
+import { isErrorCode } from './platform.js'
 
 /** Most child directories one listing returns. */
 export const MAX_LISTING_ENTRIES = 2000
@@ -49,6 +50,92 @@ export interface ListingOptions {
   home?: string
   /** Most child directories to return; defaults to {@link MAX_LISTING_ENTRIES}. */
   limit?: number
+  /** Host platform; defaults to `process.platform`. */
+  platform?: NodeJS.Platform
+  /** Drive enumeration override (tests); defaults to {@link listWindowsDrives} on Windows. */
+  drives?: () => Promise<DirectoryEntry[]>
+}
+
+/** How long one drive probe may take before the drive is listed unverified. */
+const DRIVE_PROBE_TIMEOUT_MS = 750
+
+/**
+ * Enumerate the drive roots of a Windows Host (`C:\`, `D:\`, ...).
+ *
+ * Every letter is probed in parallel. A disconnected network drive can stall
+ * a probe for seconds, so a probe that has not answered in time keeps its
+ * drive in the list; opening it later reports the real failure.
+ *
+ * @returns the drive roots in letter order.
+ */
+export async function listWindowsDrives(): Promise<DirectoryEntry[]> {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('')
+  const probes = letters.map(async letter => {
+    const root = `${letter}:\\`
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<boolean>(settle => {
+      timer = setTimeout(() => settle(true), DRIVE_PROBE_TIMEOUT_MS)
+    })
+    const probe = stat(root).then(
+      info => info.isDirectory(),
+      () => false,
+    )
+    try {
+      return (await Promise.race([probe, timeout])) ? root : null
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  })
+  const roots = await Promise.all(probes)
+  return roots
+    .filter((root): root is string => root !== null)
+    .map(root => ({ name: root.slice(0, 2), path: root, hidden: false }))
+}
+
+/**
+ * Windows folders the shell hides by default even though their names carry no
+ * dot: system areas at a drive root and per-user plumbing.
+ */
+const WINDOWS_HIDDEN_NAMES = new Set([
+  '$recycle.bin',
+  '$windows.~bt',
+  '$windows.~ws',
+  '$winreagent',
+  'config.msi',
+  'documents and settings',
+  'msocache',
+  'programdata',
+  'recovery',
+  'system volume information',
+  'appdata',
+])
+
+/**
+ * Whether a child directory is hidden by the host's convention.
+ * @param parent - listed directory.
+ * @param entry - the child dirent.
+ * @param platform - host platform.
+ * @returns true for dot-prefixed names everywhere, plus Windows system folders
+ *   and the legacy compatibility junctions (`Application Data`, `My Documents`,
+ *   ...) that Windows refuses to list.
+ */
+async function isHiddenEntry(
+  parent: string,
+  entry: { name: string; isSymbolicLink: () => boolean },
+  platform: NodeJS.Platform,
+): Promise<boolean> {
+  if (entry.name.startsWith('.')) return true
+  if (platform !== 'win32') return false
+  if (WINDOWS_HIDDEN_NAMES.has(entry.name.toLowerCase())) return true
+  if (!entry.isSymbolicLink()) return false
+  // Compatibility junctions deny listing to everyone; Explorer hides them.
+  try {
+    const handle = await opendir(join(parent, entry.name))
+    await handle.close()
+    return false
+  } catch (error) {
+    return isErrorCode(error, 'EPERM') || isErrorCode(error, 'EACCES')
+  }
 }
 
 /**
@@ -108,6 +195,7 @@ export async function buildDirectoryListing(
   }
   const target = targetPath === undefined ? home : resolve(targetPath)
   const limit = Math.max(1, options.limit ?? MAX_LISTING_ENTRIES)
+  const platform = options.platform ?? process.platform
 
   let info: Awaited<ReturnType<typeof stat>>
   try {
@@ -139,29 +227,25 @@ export async function buildDirectoryListing(
         if (!(await isDirectoryEntry(target, dirent))) return null
         const path = join(target, dirent.name)
         const real = await realpath(path).catch(() => path)
-        return { name: dirent.name, path, hidden: dirent.name.startsWith('.'), real }
+        return { name: dirent.name, path, hidden: await isHiddenEntry(target, dirent, platform), real }
       }),
     )
     for (const row of rows) if (row !== null) entries.push(row)
   }
-  entries.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+  // Windows names are case-insensitive, and Explorer orders them that way.
+  const key = (name: string): string => (platform === 'win32' ? name.toLowerCase() : name)
+  entries.sort((left, right) => {
+    const a = key(left.name)
+    const b = key(right.name)
+    return a < b ? -1 : a > b ? 1 : 0
+  })
   const truncated = entries.length > limit
   if (truncated) entries.length = limit
 
-  return { path: target, home, crumbs: crumbsOf(target), entries, truncated }
-}
-
-/**
- * Test an unknown error's `code` property.
- * @param error - unknown rejection.
- * @param code - expected Node error code.
- * @returns true when the error carries the code.
- */
-function isErrorCode(error: unknown, code: string): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    (error as { code?: unknown }).code === code
-  )
+  const listing: DirectoryListing = { path: target, home, crumbs: crumbsOf(target), entries, truncated }
+  if (platform === 'win32') {
+    const roots = await (options.drives ?? listWindowsDrives)().catch(() => [])
+    if (roots.length > 0) listing.roots = roots
+  }
+  return listing
 }

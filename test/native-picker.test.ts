@@ -30,12 +30,34 @@ describe('parsePickerOutput', () => {
 })
 
 describe('pickNativeDirectories', () => {
-  it('rejects non-macOS platforms with an actionable message and never spawns', async () => {
+  it('rejects platforms without a native panel and never spawns', async () => {
     const run = vi.fn()
     await expect(pickNativeDirectories('pick', { platform: 'linux', run })).rejects.toThrow(
-      /only supported on macOS/,
+      /only supported on macOS and Windows/,
     )
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('runs Windows PowerShell with a multi-select folder dialog and parses the selection', async () => {
+    const run = vi.fn(async () => ({ stdout: '["C:\\\\code\\\\one","D:\\\\caf\\u00e9"]', stderr: '' }))
+    const paths = await pickNativeDirectories('Choose "folders" $(whoami)', { platform: 'win32', run })
+    expect(paths).toEqual(['C:\\code\\one', 'D:\\caf\u00e9'])
+    const [command, args] = run.mock.calls[0] as unknown as [string, string[]]
+    expect(command.toLowerCase()).toMatch(/system32\\windowspowershell\\v1\.0\\powershell\.exe$/)
+    expect(args).toContain('-NoProfile')
+    expect(args).toContain('-Sta')
+    expect(args[args.length - 2]).toBe('-EncodedCommand')
+    const script = Buffer.from(args[args.length - 1] as string, 'base64').toString('utf16le')
+    expect(script).toContain('FOS_ALLOWMULTISELECT')
+    expect(script).toContain('FOS_PICKFOLDERS')
+    // The prompt never appears as source text: it travels base64-encoded.
+    expect(script).not.toContain('whoami')
+    expect(script).toContain(Buffer.from('Choose "folders" $(whoami)', 'utf8').toString('base64'))
+  })
+
+  it('returns null when the operator cancels the Windows dialog', async () => {
+    const run = vi.fn(async () => ({ stdout: '', stderr: '' }))
+    await expect(pickNativeDirectories('pick', { platform: 'win32', run })).resolves.toBeNull()
   })
 
   it('runs osascript with a multi-selection NSOpenPanel script and parses the selection', async () => {
@@ -72,9 +94,24 @@ describe('pickNativeDirectories', () => {
 })
 
 describe('nativePanelBlocker', () => {
-  it('blocks every non-macOS platform', () => {
+  it('blocks every platform without a native panel', () => {
     expect(nativePanelBlocker({ platform: 'linux' })).toBe('platform')
-    expect(nativePanelBlocker({ platform: 'win32' })).toBe('platform')
+    expect(nativePanelBlocker({ platform: 'freebsd' })).toBe('platform')
+  })
+
+  it('allows an interactive local Windows desktop', () => {
+    expect(nativePanelBlocker({ platform: 'win32', env: { SESSIONNAME: 'Console' } })).toBeNull()
+    expect(nativePanelBlocker({ platform: 'win32', env: { SESSIONNAME: 'RDP-Tcp#3' } })).toBeNull()
+  })
+
+  it('blocks Windows hosts without an interactive desktop, over SSH, or trusting remote authorities', () => {
+    expect(nativePanelBlocker({ platform: 'win32', env: {} })).toBe('no-desktop')
+    expect(
+      nativePanelBlocker({ platform: 'win32', env: { SESSIONNAME: 'Console', SSH_CONNECTION: 'x' } }),
+    ).toBe('ssh')
+    expect(
+      nativePanelBlocker({ platform: 'win32', env: { SESSIONNAME: 'Console' }, allowsRemoteAuthorities: true }),
+    ).toBe('remote-authority')
   })
 
   it('allows a local macOS desktop without remote trust', () => {

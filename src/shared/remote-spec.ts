@@ -109,6 +109,11 @@ const listingJsonSchema = {
       description: 'Direct child directories, name-sorted; symlinks to directories included.',
     },
     truncated: { type: 'boolean', description: 'Whether the level was cut at the result bound.' },
+    roots: {
+      type: 'array',
+      items: entryJsonSchema,
+      description: 'Filesystem roots to switch between (the drives of a Windows host); absent on POSIX hosts.',
+    },
   },
   required: ['path', 'home', 'crumbs', 'entries', 'truncated'],
   additionalProperties: false,
