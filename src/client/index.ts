@@ -2,10 +2,12 @@
  * Client half of the multi-workspace plugin.
  *
  * It mounts the `multiWorkspace` Typert Remote namespace, registers the
- * plugin's locale dictionaries, and occupies all three directory-flow holes
- * declared by `ui-workspace` and its reusable `workspace.picker` Factory. From
- * then on the sidebar, hero, and reusable picker "Add workspace…" actions open
- * the native multi-folder panel on a local desktop, or the plugin's in-app
+ * plugin's locale dictionaries, and shadows the shipped occupants of all three
+ * directory-flow holes declared by `ui-workspace` and its reusable
+ * `workspace.picker` Factory. The shipped adaptive picker stays mounted; our
+ * occupants register at a lower slot priority so they render instead. From then
+ * on the sidebar, hero, and reusable picker "Add workspace…" actions open the
+ * native multi-folder panel on a local desktop, or the plugin's in-app
  * multi-folder browser on a remote host.
  *
  * One picked folder keeps the original behavior: the owner adopts that folder
@@ -33,6 +35,12 @@ import { openFoldersRequest } from './requests.js'
  * service still loads this plugin and keeps creating workspaces.
  */
 export const inject = ['slots', 'locale', 'remote']
+
+/**
+ * The shipped picker's occupants use the default slot priority 0; the lowest
+ * live priority renders, so this shadows them without touching their Host row.
+ */
+const DIRECTORY_FLOW_PRIORITY = -1
 
 /** One `RemoteResult` branch of a generated Client Remote call. */
 type RemoteResult<T> =
@@ -92,6 +100,7 @@ interface ClientContext {
         order?: number
         label?: string
         locale?: string
+        priority?: number
         inject?: () => object
       },
       component: (props: never) => React.ReactElement | null,
@@ -209,7 +218,7 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
     const disposers = flowSlots.map(name =>
       ctx.slots.inject(name, () =>
         ctx.slots.register(
-          { name, inject: injected },
+          { name, priority: DIRECTORY_FLOW_PRIORITY, inject: injected },
           MultiWorkspaceFlow as (props: never) => React.ReactElement | null,
         ),
       ),
