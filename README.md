@@ -110,6 +110,8 @@ note for combined workspaces; the essentials:
   folder names.
 - In the Web dialog, one selected folder opens directly; two or more create the combined workspace.
   Hidden folders are shown on demand, and directory levels are bounded by the Host.
+- The Windows native picker opts into per-monitor DPI awareness before opening, with older-Windows
+  fallbacks, so the dialog stays sharp at any display scale.
 
 ## Development
 
