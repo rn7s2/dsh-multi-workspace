@@ -2,11 +2,11 @@
  * Client half of the multi-workspace plugin.
  *
  * It mounts the `multiWorkspace` Typert Remote namespace, registers the
- * plugin's locale dictionaries, and occupies both directory-flow holes that
- * `ui-workspace` declares. From then on the sidebar "Add workspace" action and
- * the Prompt-above workspace menu's "Add workspace…" item open the native
- * macOS multi-folder panel on a local desktop, or the plugin's in-app
- * multi-folder browser on a remote or non-macOS host.
+ * plugin's locale dictionaries, and occupies all three directory-flow holes
+ * declared by `ui-workspace` and its reusable `workspace.picker` Factory. From
+ * then on the sidebar, hero, and reusable picker "Add workspace…" actions open
+ * the native multi-folder panel on a local desktop, or the plugin's in-app
+ * multi-folder browser on a remote host.
  *
  * One picked folder keeps the original behavior: the owner adopts that folder
  * directly. Two or more are materialized and registered by the Host half.
@@ -200,22 +200,24 @@ export async function apply(context: unknown): Promise<() => Promise<void>> {
     removeFolders,
   })
 
-  const disposeSlots = ctx.effect(
-    () =>
-      ctx.slots.inject('conversation.hero.workspace.directoryFlow', () =>
-        ctx.slots.inject('sidebar.workspaces.directoryFlow', function* () {
-          yield ctx.slots.register(
-            { name: 'conversation.hero.workspace.directoryFlow', inject: injected },
-            MultiWorkspaceFlow as (props: never) => React.ReactElement | null,
-          )
-          yield ctx.slots.register(
-            { name: 'sidebar.workspaces.directoryFlow', inject: injected },
-            MultiWorkspaceFlow as (props: never) => React.ReactElement | null,
-          )
-        }),
+  const disposeSlots = ctx.effect(() => {
+    const flowSlots = [
+      'conversation.hero.workspace.directoryFlow',
+      'sidebar.workspaces.directoryFlow',
+      'workspace.picker.directoryFlow',
+    ]
+    const disposers = flowSlots.map(name =>
+      ctx.slots.inject(name, () =>
+        ctx.slots.register(
+          { name, inject: injected },
+          MultiWorkspaceFlow as (props: never) => React.ReactElement | null,
+        ),
       ),
-    'multi-workspace: directory-flow occupants',
-  )
+    )
+    return () => {
+      for (const dispose of disposers.reverse()) dispose()
+    }
+  }, 'multi-workspace: directory-flow occupants')
 
   // Workspace menu rows: both are additive data contributions, so the shipped
   // Rename / Delete rows stay exactly where they are. The callback runs only

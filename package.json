@@ -1,12 +1,13 @@
 {
   "name": "dsh-multi-workspace",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": false,
-  "description": "Multi-workspace support for the DeepSeek Harness Web GUI: pick several folders (native macOS panel or in-app browser), symlink them into one real workspace under ~/.dsh/multi-workspaces with a time-ordered UUID directory, and add or remove folders later.",
+  "description": "Multi-workspace support for the DeepSeek Harness Web GUI: pick several folders (native macOS or Windows panel, or in-app browser), symlink them into one real workspace under ~/.dsh/multi-workspaces with a time-ordered UUID directory, and add or remove folders later.",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "dsh": ">=0.2.1-rc.5 <0.3.0"
+    "node": "^24.22.3 || ^26.13.1",
+    "dsh": "^0.3.0-rc.2"
   },
   "main": "lib/index.js",
   "exports": {
@@ -51,12 +52,12 @@
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.0.0",
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.0",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
     "esbuild": "^0.25.0",
     "jsdom": "^26.0.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4",
     "zod": "4.4.3"
