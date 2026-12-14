@@ -59,7 +59,10 @@ function run(argv) {
  * The Windows folder dialog: the shell's `IFileOpenDialog` (the same dialog
  * Explorer-based apps use) with folder picking and multiple selection enabled.
  * The result is printed as ASCII-only JSON (`\uXXXX` escapes), so the console
- * code page cannot mangle non-ASCII paths; a cancel prints nothing.
+ * code page cannot mangle non-ASCII paths; a cancel prints nothing. The
+ * PowerShell process opts into per-monitor DPI awareness before it creates any
+ * window, with older-Windows fallbacks, so the dialog stays sharp on HiDPI
+ * displays.
  */
 const WINDOWS_DIALOG_CS = `
 using System;
@@ -118,6 +121,32 @@ namespace DshMultiWorkspace {
     void SetFilter(IntPtr pFilter);
     void GetResults(out IShellItemArray ppenum);
     void GetSelectedItems(out IShellItemArray ppsai);
+  }
+
+  public static class DpiAwareness {
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("shcore.dll")]
+    private static extern int SetProcessDpiAwareness(int value);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDPIAware();
+
+    public static void Enable() {
+      try {
+        if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+      } catch {
+      }
+      try {
+        if (SetProcessDpiAwareness(2) == 0) return;
+      } catch {
+      }
+      try {
+        SetProcessDPIAware();
+      } catch {
+      }
+    }
   }
 
   public static class FolderPicker {
@@ -190,8 +219,9 @@ export function windowsDialogScript(message: string): string {
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
     'try {',
-    '  Add-Type -AssemblyName System.Windows.Forms',
     `  Add-Type -TypeDefinition @'\n${WINDOWS_DIALOG_CS}\n'@`,
+    '  [DshMultiWorkspace.DpiAwareness]::Enable()',
+    '  Add-Type -AssemblyName System.Windows.Forms',
     `  $message = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${encodedMessage}'))`,
     '  $owner = New-Object System.Windows.Forms.Form',
     '  $owner.TopMost = $true',

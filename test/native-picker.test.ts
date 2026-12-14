@@ -3,6 +3,7 @@ import {
   nativePanelBlocker,
   parsePickerOutput,
   pickNativeDirectories,
+  windowsDialogScript,
 } from '../src/host/native-picker.js'
 
 describe('parsePickerOutput', () => {
@@ -90,6 +91,19 @@ describe('pickNativeDirectories', () => {
     await expect(pickNativeDirectories('pick', { platform: 'darwin', run })).rejects.toThrow(
       /command not found/,
     )
+  })
+})
+
+describe('windowsDialogScript', () => {
+  it('enables per-monitor DPI awareness before creating any window', () => {
+    const script = windowsDialogScript('Choose folders')
+    const enable = script.indexOf('[DshMultiWorkspace.DpiAwareness]::Enable()')
+    expect(enable).toBeGreaterThan(-1)
+    expect(script.indexOf('Add-Type -AssemblyName System.Windows.Forms')).toBeGreaterThan(enable)
+    expect(script.indexOf('New-Object System.Windows.Forms.Form')).toBeGreaterThan(enable)
+    expect(script).toContain('SetProcessDpiAwarenessContext(new IntPtr(-4))')
+    expect(script).toContain('SetProcessDpiAwareness(2)')
+    expect(script).toContain('SetProcessDPIAware()')
   })
 })
 
