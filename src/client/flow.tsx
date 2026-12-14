@@ -1,8 +1,8 @@
 /**
- * Client flow shared by both directory holes: try the native macOS panel
- * first; when the Host says it is unavailable (remote or non-macOS Web host),
- * fall back to the in-app multi-folder dialog. One picked folder opens
- * directly; two or more create one combined workspace.
+ * Client flow shared by all three directory holes: try the native panel first;
+ * when the Host says it is unavailable (for example a remote Web host), fall
+ * back to the in-app multi-folder dialog. One picked folder opens directly;
+ * two or more create one combined workspace.
  *
  * @module dsh-multi-workspace/client/flow
  */

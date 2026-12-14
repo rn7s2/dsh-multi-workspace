@@ -12,10 +12,10 @@ all of them.
 
 ## What you get
 
-- **Multi-select everywhere.** Both "Add workspace" entry points — the sidebar folder-plus action
-  and the prompt-above **Choose workspace → Add workspace…** menu — let you select several folders
-  at once: a normal macOS or Windows folder dialog on a local desktop, or the plugin's in-app
-  browser in the Web profile.
+- **Multi-select everywhere.** All three directory-flow holes — the sidebar folder-plus action,
+  the prompt-above **Choose workspace → Add workspace…** menu, and reusable Workspace pickers —
+  let you select several folders at once: a normal macOS or Windows folder dialog on a local
+  desktop, or the plugin's in-app browser in the Web profile.
 - **Windows x64 ready.** Members are directory junctions, which need neither administrator rights
   nor Developer Mode (a network-share member falls back to a directory symlink, which does). The
   in-app browser offers a drive switcher, hides Windows system folders, and compares paths
@@ -56,8 +56,9 @@ cd dsh-multi-workspace && pnpm install && pnpm build
 dsh plugin --profile desktop add "$PWD"
 ```
 
-Requires DeepSeek Harness **0.2.1-rc.5+** (below 0.3.0). On a local macOS desktop the picker is the native folder
-panel; in the Web profile it is the plugin's in-app browser, so remote Linux hosts work too.
+Requires DeepSeek Harness **0.3.0-rc.2+** (below 0.4.0) and Node.js 24.22.3+ or 26.13.1+. On a
+local desktop the picker is the native folder panel; in the Web profile it is the plugin's in-app
+browser, so remote hosts work too.
 
 > Troubleshooting: if the "Add workspace" button disappears, the bundle was installed without its
 > committed `lib/` artifacts. Reinstall with the commands above and restart.
@@ -67,17 +68,18 @@ panel; in the Web profile it is the plugin's in-app browser, so remote Linux hos
 The root is a directory of links (symlinks, or junctions on Windows), not a Git repository. The plugin injects a short per-session
 note for combined workspaces; the essentials:
 
-- **Worktrees** — don't call `create_worktree` at the root. Use
-  `working_directory({ cd: "<member>" })` first and then `create_worktree`, or
-  `git -C <member> worktree add <member>/.agents/worktrees/<name> -b <branch>`. Never create sibling
-  worktree directories.
-- **grep / glob** — search a member path explicitly, or use `bash` + `rg --follow`; a search started
-  at the root skips the symlinked members.
-- **read / edit / write / bash** — follow the symlinks and work on the real folders.
-- **Inside a member** — after `working_directory({ cd: "<member>" })` the note says which member the
-  session is in; Git, worktrees, and search behave normally there.
-- **`workspace-write`** — member folders are outside the sandbox root, so writes there are denied.
-  Switching the session to Full access fixes it; when a write is denied the model mentions it once,
+- **Worktrees** — the combined root is not a Git repository, so the built-in `enter_worktree` and
+  `exit_worktree` tools cannot be used from a Session rooted here. Create a worktree explicitly
+  with `git -C <member> worktree add <member>/.agents/worktrees/<name> -b <branch>` and work in it
+  via explicit paths or `git -C`. Use the worktree tools from a separate Session whose workspace
+  is that member repository. Never create sibling worktree directories.
+- **grep / glob** — search a member path explicitly, or use the shell tool with `rg --follow`; a
+  search started at the root skips the symlinked members.
+- **read / edit / write / shell** — these tools follow the links; use member-relative or absolute
+  paths. A command that must start in a member can use the shell tool's `workdir` argument
+  (`<member>`) or `git -C <member> ...`. The removed `working_directory` tool is not available.
+- **`workspace-write`** — member folders may sit outside the sandbox root, so writes there can be
+  denied. Switching the Session to Full access fixes it; when a write is denied the model mentions it once,
   does not block the task, and continues with permitted work.
 
 ## Details
