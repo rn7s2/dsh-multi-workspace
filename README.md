@@ -102,6 +102,9 @@ note for combined workspaces; the essentials:
   keep updating as folders change.
 - The Workspace menu rows are an addition, not a requirement: a harness without the context-menu
   service still loads this plugin and keeps creating workspaces.
+- The shipped adaptive directory picker stays mounted, keeping its Host `directoryPicker` service
+  available. The plugin shadows the shipped occupants of all three directory-flow holes at a lower
+  slot priority; disabling the plugin restores them.
 - Override the root with the plugin row's `config.rootDir` (absolute path).
 - Duplicate folder names get `-2`, `-3`, … on the symlink; the display title keeps the plain
   folder names.
